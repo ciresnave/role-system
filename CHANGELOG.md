@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] - 2026-12-04
 
 ### Breaking
 
@@ -54,7 +54,7 @@ Serialized schedules and policies keep the 1.x form (weekdays as `"Mon"`, times 
 - **`DatabaseStorage::new_with_prefix` validates the table prefix.** The prefix is spliced into SQL identifiers, and `sqlx` 0.9 requires dynamic SQL to be marked as audited; the prefix must now be 1-32 ASCII letters, digits or underscores and must not start with a digit, otherwise an `Error::Storage` is returned.
 - CI is green again: `cargo fmt` applied, `async-trait` updated (the `must_use` clippy error), and a timing-sensitive health-check test given generous timeouts so it no longer fails under code coverage.
 
-## [Unreleased]
+## [2.0.0] - 2026-12-04
 
 ## [1.3.0] - 2026-10-18
 
