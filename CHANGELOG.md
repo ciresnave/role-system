@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   | `chrono::Duration` (`time_until_valid`, `time_until_expiry`) | `jiff::SignedDuration` |
 
   This affects `temporal`, `UserPermissions::last_updated`, `CacheEntry::created_at`, `HierarchyMetadata::generated_at` and `RoleRelationship::created_at`.
+- **Migration:** import these types from `role_system::jiff` instead of `chrono`: `Utc::now()` becomes `Timestamp::now()`, `NaiveTime::from_hms_opt(9, 0, 0).unwrap()` becomes `civil::Time::constant(9, 0, 0, 0)`, `Weekday::Mon` becomes `civil::Weekday::Monday`, and `Duration::hours(1)` becomes `SignedDuration::from_hours(1)`. Stored serialized data needs no migration.
 - Health report `timestamp` / `last_check` strings are still RFC 3339 UTC, but end in `Z` instead of `+00:00`.
 
 Serialized schedules and policies keep the 1.x form (weekdays as `"Mon"`, times as `"09:00:00"`), so stored data still loads.
