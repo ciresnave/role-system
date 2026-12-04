@@ -105,7 +105,7 @@ impl HealthChecker {
             status: overall_status,
             version: env!("CARGO_PKG_VERSION").to_string(),
             uptime_seconds: self.start_time.elapsed().as_secs(),
-            timestamp: chrono::Utc::now().to_rfc3339(),
+            timestamp: jiff::Timestamp::now().to_string(),
             components,
             metrics_summary,
         }
@@ -127,7 +127,7 @@ impl HealthChecker {
             name: "storage".to_string(),
             status,
             message,
-            last_check: chrono::Utc::now().to_rfc3339(),
+            last_check: jiff::Timestamp::now().to_string(),
             response_time_ms: Some(start.elapsed().as_millis() as u64),
         }
     }
@@ -147,7 +147,7 @@ impl HealthChecker {
             name: "cache".to_string(),
             status,
             message: Some(format!("Cache timeout: {:?}", timeout)),
-            last_check: chrono::Utc::now().to_rfc3339(),
+            last_check: jiff::Timestamp::now().to_string(),
             response_time_ms: Some(start.elapsed().as_millis() as u64),
         }
     }
@@ -175,7 +175,7 @@ impl HealthChecker {
                 "Total checks: {}, timeout: {:?}",
                 summary.permission_checks, timeout
             )),
-            last_check: chrono::Utc::now().to_rfc3339(),
+            last_check: jiff::Timestamp::now().to_string(),
             response_time_ms: Some(start.elapsed().as_millis() as u64),
         }
     }

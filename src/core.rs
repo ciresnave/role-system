@@ -37,8 +37,8 @@ use crate::{
     storage::{MemoryStorage, Storage},
     subject::Subject,
 };
-use chrono::{DateTime, Utc};
 use dashmap::DashMap;
+use jiff::{SignedDuration, Timestamp};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -112,7 +112,7 @@ pub struct UserPermissions {
     /// The computed permission results
     pub computed_permissions: HashMap<String, AccessResult>,
     /// When the permissions were last updated
-    pub last_updated: DateTime<Utc>,
+    pub last_updated: Timestamp,
 }
 
 impl UserPermissions {
@@ -120,15 +120,14 @@ impl UserPermissions {
     pub fn new(permissions: HashMap<String, AccessResult>) -> Self {
         Self {
             computed_permissions: permissions,
-            last_updated: Utc::now(),
+            last_updated: Timestamp::now(),
         }
     }
 
     /// Check if the cache entry is expired based on TTL
     pub fn is_expired(&self, ttl_seconds: u64) -> bool {
-        let now = Utc::now();
-        let ttl = chrono::Duration::seconds(ttl_seconds as i64);
-        now.signed_duration_since(self.last_updated) > ttl
+        let ttl = SignedDuration::from_secs(i64::try_from(ttl_seconds).unwrap_or(i64::MAX));
+        Timestamp::now().duration_since(self.last_updated) > ttl
     }
 }
 
@@ -454,7 +453,7 @@ where
             user_permissions
                 .computed_permissions
                 .insert(action.to_string(), result.into());
-            user_permissions.last_updated = Utc::now();
+            user_permissions.last_updated = Timestamp::now();
 
             // Insert back into cache
             self.permission_cache.insert(cache_key, user_permissions);

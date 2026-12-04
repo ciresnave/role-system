@@ -64,7 +64,7 @@ pub struct RoleNode {
 pub struct HierarchyMetadata {
     /// When the hierarchy was generated
     #[cfg(feature = "persistence")]
-    pub generated_at: chrono::DateTime<chrono::Utc>,
+    pub generated_at: jiff::Timestamp,
     /// Version of the hierarchy schema
     pub schema_version: String,
     /// Total permission count across all roles
@@ -88,7 +88,7 @@ pub struct RoleRelationship {
     pub relationship_type: RelationshipType,
     /// When this relationship was created (if tracked)
     #[cfg(feature = "persistence")]
-    pub created_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub created_at: Option<jiff::Timestamp>,
     /// Additional metadata about the relationship
     pub metadata: HashMap<String, String>,
 }
@@ -211,7 +211,7 @@ impl RoleHierarchyTree {
             max_depth,
             metadata: HierarchyMetadata {
                 #[cfg(feature = "persistence")]
-                generated_at: chrono::Utc::now(),
+                generated_at: jiff::Timestamp::now(),
                 schema_version: "1.1.0".to_string(),
                 total_permissions: 0, // Will be calculated later
                 generation_time_ms: 0,
@@ -318,7 +318,7 @@ impl RoleRelationship {
             parent_role_id,
             relationship_type,
             #[cfg(feature = "persistence")]
-            created_at: Some(chrono::Utc::now()),
+            created_at: Some(jiff::Timestamp::now()),
             metadata: HashMap::new(),
         }
     }

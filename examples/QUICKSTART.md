@@ -208,7 +208,7 @@ let can_access = system.check_permission(&user, "read", &tenant_resource)?;
 ```rust
 // Business hours only access
 let conditional_perm = Permission::with_condition("print", "documents", |ctx| {
-    let hour = chrono::Utc::now().hour();
+    let hour = role_system::jiff::tz::TimeZone::UTC.to_datetime(role_system::jiff::Timestamp::now()).hour();
     (9..17).contains(&hour) // 9 AM to 5 PM
 });
 

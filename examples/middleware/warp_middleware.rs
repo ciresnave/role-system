@@ -162,7 +162,7 @@ fn with_custom_permission() -> impl Filter<Extract = (AuthenticatedUser,), Error
                 context.insert("request_origin".to_string(), "warp-api".to_string());
                 context.insert(
                     "timestamp".to_string(),
-                    chrono::Utc::now().timestamp().to_string(),
+                    jiff::Timestamp::now().as_second().to_string(),
                 );
 
                 match role_system
@@ -222,7 +222,7 @@ impl<T> ApiResponse<T> {
 async fn public_handler() -> Result<impl Reply, Infallible> {
     let response = ApiResponse::success(serde_json::json!({
         "message": "This is a public endpoint",
-        "timestamp": chrono::Utc::now().to_rfc3339()
+        "timestamp": jiff::Timestamp::now().to_string()
     }));
 
     Ok(warp::reply::json(&response))

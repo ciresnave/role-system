@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-04
+
+### Breaking
+
+- `chrono` is replaced by `jiff` 1 (RUSTSEC-2026-0543: `chrono` is unmaintained). `chrono` also leaves the dependency tree: the `sqlx` feature of that name is no longer enabled. `jiff` is re-exported as `role_system::jiff`. Public types change as follows:
+
+  | Was | Is |
+  |---|---|
+  | `chrono::DateTime<Utc>` | `jiff::Timestamp` |
+  | `chrono::NaiveTime` | `jiff::civil::Time` |
+  | `chrono::Weekday` (`Mon`) | `jiff::civil::Weekday` (`Monday`) |
+  | `chrono::Duration` (`time_until_valid`, `time_until_expiry`) | `jiff::SignedDuration` |
+
+  This affects `temporal`, `UserPermissions::last_updated`, `CacheEntry::created_at`, `HierarchyMetadata::generated_at` and `RoleRelationship::created_at`.
+- **Migration:** import these types from `role_system::jiff` instead of `chrono`: `Utc::now()` becomes `Timestamp::now()`, `NaiveTime::from_hms_opt(9, 0, 0).unwrap()` becomes `civil::Time::constant(9, 0, 0, 0)`, `Weekday::Mon` becomes `civil::Weekday::Monday`, and `Duration::hours(1)` becomes `SignedDuration::from_hours(1)`. Stored serialized data needs no migration.
+- Health report `timestamp` / `last_check` strings are still RFC 3339 UTC, but end in `Z` instead of `+00:00`.
+
+Serialized schedules and policies keep the 1.x form (weekdays as `"Mon"`, times as `"09:00:00"`), so stored data still loads.
+
+### CI
+
+- Added the `cargo deny (advisories, licences, bans, sources)` job and `deny.toml`. No advisory is ignored.
+
 ## [1.3.2] - 2026-11-23
 
 ### Security
