@@ -4,7 +4,11 @@ use crate::{
     error::{Error, Result},
     permission::Permission,
 };
-use chrono::{DateTime, Datelike, Duration, NaiveTime, Utc, Weekday};
+use jiff::{
+    SignedDuration, Timestamp,
+    civil::{Time, Weekday},
+    tz::TimeZone,
+};
 
 /// Time-based permission that includes temporal constraints.
 #[derive(Debug, Clone)]
@@ -13,9 +17,9 @@ pub struct TemporalPermission {
     /// The base permission
     permission: Permission,
     /// When this permission becomes valid
-    valid_from: Option<DateTime<Utc>>,
+    valid_from: Option<Timestamp>,
     /// When this permission expires
-    valid_until: Option<DateTime<Utc>>,
+    valid_until: Option<Timestamp>,
     /// Recurring schedule for this permission
     schedule: Option<Schedule>,
     /// Maximum usage count (for consumable permissions)
@@ -29,13 +33,56 @@ pub struct TemporalPermission {
 #[cfg_attr(feature = "persistence", derive(serde::Serialize, serde::Deserialize))]
 pub struct Schedule {
     /// Days of the week this permission is active
+    #[cfg_attr(feature = "persistence", serde(with = "weekday_names"))]
     weekdays: Vec<Weekday>,
     /// Start time each day (in UTC)
-    start_time: NaiveTime,
+    start_time: Time,
     /// End time each day (in UTC)
-    end_time: NaiveTime,
+    end_time: Time,
     /// Time zone for schedule interpretation
     timezone: String,
+}
+
+/// Writes weekdays as `"Mon"` .. `"Sun"` (jiff has no serde support for its `Weekday`), which is
+/// the form schedules persisted by 1.x hold. Full names are accepted too.
+#[cfg(feature = "persistence")]
+mod weekday_names {
+    use jiff::civil::Weekday::{self, *};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    const NAMES: [(Weekday, &str, &str); 7] = [
+        (Monday, "Mon", "Monday"),
+        (Tuesday, "Tue", "Tuesday"),
+        (Wednesday, "Wed", "Wednesday"),
+        (Thursday, "Thu", "Thursday"),
+        (Friday, "Fri", "Friday"),
+        (Saturday, "Sat", "Saturday"),
+        (Sunday, "Sun", "Sunday"),
+    ];
+
+    pub fn serialize<S: Serializer>(days: &[Weekday], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(
+            days.iter()
+                .map(|day| NAMES[day.to_monday_zero_offset() as usize].1),
+        )
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<Weekday>, D::Error> {
+        Vec::<String>::deserialize(deserializer)?
+            .iter()
+            .map(|name| {
+                NAMES
+                    .iter()
+                    .find(|(_, short, long)| {
+                        name.eq_ignore_ascii_case(short) || name.eq_ignore_ascii_case(long)
+                    })
+                    .map(|(day, ..)| *day)
+                    .ok_or_else(|| D::Error::custom(format!("unknown weekday: {name}")))
+            })
+            .collect()
+    }
 }
 
 /// Time-based access control policy.
@@ -49,9 +96,9 @@ pub struct TemporalPolicy {
     /// List of temporal permissions
     permissions: Vec<TemporalPermission>,
     /// Policy effective date
-    effective_from: DateTime<Utc>,
+    effective_from: Timestamp,
     /// Policy expiration date
-    expires_at: Option<DateTime<Utc>>,
+    expires_at: Option<Timestamp>,
 }
 
 impl TemporalPermission {
@@ -68,13 +115,13 @@ impl TemporalPermission {
     }
 
     /// Set the valid from time.
-    pub fn valid_from(mut self, from: DateTime<Utc>) -> Self {
+    pub fn valid_from(mut self, from: Timestamp) -> Self {
         self.valid_from = Some(from);
         self
     }
 
     /// Set the valid until time.
-    pub fn valid_until(mut self, until: DateTime<Utc>) -> Self {
+    pub fn valid_until(mut self, until: Timestamp) -> Self {
         self.valid_until = Some(until);
         self
     }
@@ -92,7 +139,7 @@ impl TemporalPermission {
     }
 
     /// Check if the permission is valid at the given time.
-    pub fn is_valid_at(&self, time: DateTime<Utc>) -> bool {
+    pub fn is_valid_at(&self, time: Timestamp) -> bool {
         // Check absolute time bounds
         if let Some(from) = self.valid_from
             && time < from
@@ -123,7 +170,7 @@ impl TemporalPermission {
 
     /// Check if the permission is currently valid.
     pub fn is_currently_valid(&self) -> bool {
-        self.is_valid_at(Utc::now())
+        self.is_valid_at(Timestamp::now())
     }
 
     /// Record usage of this permission.
@@ -153,22 +200,22 @@ impl TemporalPermission {
     }
 
     /// Get time until this permission becomes valid (if not yet valid).
-    pub fn time_until_valid(&self) -> Option<Duration> {
+    pub fn time_until_valid(&self) -> Option<SignedDuration> {
         if let Some(valid_from) = self.valid_from {
-            let now = Utc::now();
+            let now = Timestamp::now();
             if now < valid_from {
-                return Some(valid_from - now);
+                return Some(valid_from.duration_since(now));
             }
         }
         None
     }
 
     /// Get time until this permission expires.
-    pub fn time_until_expiry(&self) -> Option<Duration> {
+    pub fn time_until_expiry(&self) -> Option<SignedDuration> {
         if let Some(valid_until) = self.valid_until {
-            let now = Utc::now();
+            let now = Timestamp::now();
             if now < valid_until {
-                return Some(valid_until - now);
+                return Some(valid_until.duration_since(now));
             }
         }
         None
@@ -177,12 +224,7 @@ impl TemporalPermission {
 
 impl Schedule {
     /// Create a new schedule.
-    pub fn new(
-        weekdays: Vec<Weekday>,
-        start_time: NaiveTime,
-        end_time: NaiveTime,
-        timezone: String,
-    ) -> Self {
+    pub fn new(weekdays: Vec<Weekday>, start_time: Time, end_time: Time, timezone: String) -> Self {
         Self {
             weekdays,
             start_time,
@@ -195,9 +237,9 @@ impl Schedule {
     pub fn business_hours(timezone: String) -> Self {
         use Weekday::*;
         Self::new(
-            vec![Mon, Tue, Wed, Thu, Fri],
-            NaiveTime::from_hms_opt(9, 0, 0).unwrap(),
-            NaiveTime::from_hms_opt(17, 0, 0).unwrap(),
+            vec![Monday, Tuesday, Wednesday, Thursday, Friday],
+            Time::constant(9, 0, 0, 0),
+            Time::constant(17, 0, 0, 0),
             timezone,
         )
     }
@@ -206,9 +248,11 @@ impl Schedule {
     pub fn always(timezone: String) -> Self {
         use Weekday::*;
         Self::new(
-            vec![Mon, Tue, Wed, Thu, Fri, Sat, Sun],
-            NaiveTime::from_hms_opt(0, 0, 0).unwrap(),
-            NaiveTime::from_hms_opt(23, 59, 59).unwrap(),
+            vec![
+                Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday,
+            ],
+            Time::constant(0, 0, 0, 0),
+            Time::constant(23, 59, 59, 0),
             timezone,
         )
     }
@@ -217,22 +261,18 @@ impl Schedule {
     pub fn weekends(timezone: String) -> Self {
         use Weekday::*;
         Self::new(
-            vec![Sat, Sun],
-            NaiveTime::from_hms_opt(0, 0, 0).unwrap(),
-            NaiveTime::from_hms_opt(23, 59, 59).unwrap(),
+            vec![Saturday, Sunday],
+            Time::constant(0, 0, 0, 0),
+            Time::constant(23, 59, 59, 0),
             timezone,
         )
     }
 
     /// Check if the schedule is valid at the given time.
-    pub fn is_valid_at(&self, time: DateTime<Utc>) -> bool {
-        // Convert UTC time to the target timezone with jiff's bundled IANA database (chrono-tz is
-        // unmaintained, RUSTSEC-2026-0555); an unknown name falls back to UTC as before.
-        let target_tz = jiff::tz::TimeZone::get(&self.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
-        let offset_seconds = jiff::Timestamp::from_second(time.timestamp())
-            .map(|ts| target_tz.to_offset(ts).seconds())
-            .unwrap_or(0);
-        let local_time = time.naive_utc() + chrono::Duration::seconds(i64::from(offset_seconds));
+    pub fn is_valid_at(&self, time: Timestamp) -> bool {
+        // An unknown zone name falls back to UTC. The IANA database is jiff's bundled copy.
+        let target_tz = TimeZone::get(&self.timezone).unwrap_or(TimeZone::UTC);
+        let local_time = target_tz.to_datetime(time);
 
         let weekday = local_time.weekday();
         if !self.weekdays.contains(&weekday) {
@@ -252,7 +292,7 @@ impl Schedule {
 
 impl TemporalPolicy {
     /// Create a new temporal policy.
-    pub fn new(name: String, effective_from: DateTime<Utc>) -> Self {
+    pub fn new(name: String, effective_from: Timestamp) -> Self {
         Self {
             name,
             description: None,
@@ -279,7 +319,7 @@ impl TemporalPolicy {
     }
 
     /// Set the expiration time.
-    pub fn expires_at(mut self, expires_at: DateTime<Utc>) -> Self {
+    pub fn expires_at(mut self, expires_at: Timestamp) -> Self {
         self.expires_at = Some(expires_at);
         self
     }
@@ -292,11 +332,11 @@ impl TemporalPolicy {
 
     /// Check if the policy is currently active.
     pub fn is_active(&self) -> bool {
-        self.is_active_at(Utc::now())
+        self.is_active_at(Timestamp::now())
     }
 
     /// Check if the policy is active at the given time.
-    pub fn is_active_at(&self, time: DateTime<Utc>) -> bool {
+    pub fn is_active_at(&self, time: Timestamp) -> bool {
         if time < self.effective_from {
             return false;
         }
@@ -312,11 +352,11 @@ impl TemporalPolicy {
 
     /// Get all valid permissions at the current time.
     pub fn valid_permissions(&self) -> Vec<&Permission> {
-        self.valid_permissions_at(Utc::now())
+        self.valid_permissions_at(Timestamp::now())
     }
 
     /// Get all valid permissions at the given time.
-    pub fn valid_permissions_at(&self, time: DateTime<Utc>) -> Vec<&Permission> {
+    pub fn valid_permissions_at(&self, time: Timestamp) -> Vec<&Permission> {
         if !self.is_active_at(time) {
             return Vec::new();
         }
@@ -371,7 +411,7 @@ impl TemporalPermissionBuilder {
     }
 
     /// Set valid time range.
-    pub fn valid_between(self, from: DateTime<Utc>, until: DateTime<Utc>) -> TemporalPermission {
+    pub fn valid_between(self, from: Timestamp, until: Timestamp) -> TemporalPermission {
         TemporalPermission::new(self.permission)
             .valid_from(from)
             .valid_until(until)
@@ -396,22 +436,25 @@ impl TemporalPermissionBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+
+    fn at(rfc3339: &str) -> Timestamp {
+        rfc3339.parse().unwrap()
+    }
 
     #[test]
     fn test_temporal_permission_time_bounds() {
         let permission = Permission::new("read", "documents");
-        let now = Utc::now();
-        let future = now + Duration::hours(1);
-        let past = now - Duration::hours(1);
+        let now = Timestamp::now();
+        let future = now + SignedDuration::from_hours(1);
+        let past = now - SignedDuration::from_hours(1);
 
         let temp_perm = TemporalPermission::new(permission)
             .valid_from(past)
             .valid_until(future);
 
         assert!(temp_perm.is_valid_at(now));
-        assert!(!temp_perm.is_valid_at(past - Duration::minutes(1)));
-        assert!(!temp_perm.is_valid_at(future + Duration::minutes(1)));
+        assert!(!temp_perm.is_valid_at(past - SignedDuration::from_mins(1)));
+        assert!(!temp_perm.is_valid_at(future + SignedDuration::from_mins(1)));
     }
 
     #[test]
@@ -435,15 +478,15 @@ mod tests {
         let schedule = Schedule::business_hours("UTC".to_string());
 
         // Monday 10 AM should be valid
-        let monday_10am = Utc.with_ymd_and_hms(2024, 1, 1, 10, 0, 0).unwrap(); // Jan 1, 2024 was a Monday
+        let monday_10am = at("2024-01-01T10:00:00Z"); // Jan 1, 2024 was a Monday
         assert!(schedule.is_valid_at(monday_10am));
 
         // Saturday 10 AM should not be valid
-        let saturday_10am = Utc.with_ymd_and_hms(2024, 1, 6, 10, 0, 0).unwrap(); // Jan 6, 2024 was a Saturday
+        let saturday_10am = at("2024-01-06T10:00:00Z"); // Jan 6, 2024 was a Saturday
         assert!(!schedule.is_valid_at(saturday_10am));
 
         // Monday 6 PM should not be valid (after business hours)
-        let monday_6pm = Utc.with_ymd_and_hms(2024, 1, 1, 18, 0, 0).unwrap();
+        let monday_6pm = at("2024-01-01T18:00:00Z");
         assert!(!schedule.is_valid_at(monday_6pm));
     }
 
@@ -452,34 +495,37 @@ mod tests {
         let schedule = Schedule::business_hours("America/New_York".to_string());
 
         // Jan 1, 2024 (Monday), EST = UTC-5: 14:00Z is 09:00 local, 13:59Z is 08:59 local.
-        assert!(schedule.is_valid_at(Utc.with_ymd_and_hms(2024, 1, 1, 14, 0, 0).unwrap()));
-        assert!(!schedule.is_valid_at(Utc.with_ymd_and_hms(2024, 1, 1, 13, 59, 0).unwrap()));
+        assert!(schedule.is_valid_at(at("2024-01-01T14:00:00Z")));
+        assert!(!schedule.is_valid_at(at("2024-01-01T13:59:00Z")));
 
         // Jul 1, 2024 (Monday), EDT = UTC-4: 13:00Z is 09:00 local, 12:59Z is 08:59 local.
-        assert!(schedule.is_valid_at(Utc.with_ymd_and_hms(2024, 7, 1, 13, 0, 0).unwrap()));
-        assert!(!schedule.is_valid_at(Utc.with_ymd_and_hms(2024, 7, 1, 12, 59, 0).unwrap()));
+        assert!(schedule.is_valid_at(at("2024-07-01T13:00:00Z")));
+        assert!(!schedule.is_valid_at(at("2024-07-01T12:59:00Z")));
 
         // 03:00Z on Tuesday Jan 2 is 22:00 Monday local: after hours.
-        assert!(!schedule.is_valid_at(Utc.with_ymd_and_hms(2024, 1, 2, 3, 0, 0).unwrap()));
+        assert!(!schedule.is_valid_at(at("2024-01-02T03:00:00Z")));
     }
 
     #[test]
     fn test_schedule_unknown_zone_falls_back_to_utc() {
         let schedule = Schedule::business_hours("Not/AZone".to_string());
-        assert!(schedule.is_valid_at(Utc.with_ymd_and_hms(2024, 1, 1, 10, 0, 0).unwrap()));
-        assert!(!schedule.is_valid_at(Utc.with_ymd_and_hms(2024, 1, 1, 18, 0, 0).unwrap()));
+        assert!(schedule.is_valid_at(at("2024-01-01T10:00:00Z")));
+        assert!(!schedule.is_valid_at(at("2024-01-01T18:00:00Z")));
     }
 
     #[test]
     fn test_temporal_policy() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let permission = Permission::new("read", "documents");
         let temp_perm = TemporalPermission::new(permission)
-            .valid_from(now - Duration::hours(1))
-            .valid_until(now + Duration::hours(1));
+            .valid_from(now - SignedDuration::from_hours(1))
+            .valid_until(now + SignedDuration::from_hours(1));
 
-        let policy = TemporalPolicy::new("test_policy".to_string(), now - Duration::hours(2))
-            .add_permission(temp_perm);
+        let policy = TemporalPolicy::new(
+            "test_policy".to_string(),
+            now - SignedDuration::from_hours(2),
+        )
+        .add_permission(temp_perm);
 
         assert!(policy.is_active());
         assert_eq!(policy.valid_permissions().len(), 1);
@@ -492,11 +538,28 @@ mod tests {
 
     #[test]
     fn test_temporal_permission_builder() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let temp_perm = TemporalPermissionBuilder::new("read", "documents")
-            .valid_between(now, now + Duration::hours(2));
+            .valid_between(now, now + SignedDuration::from_hours(2));
 
         assert!(temp_perm.is_currently_valid());
         assert_eq!(temp_perm.permission().action(), "read");
+    }
+
+    /// JSON exactly as the chrono-based 1.x releases wrote it.
+    #[cfg(feature = "persistence")]
+    #[test]
+    fn test_reads_and_writes_the_1x_persisted_form() {
+        let old = r#"{"weekdays":["Mon","Sun"],"start_time":"09:00:00","end_time":"17:00:00","timezone":"UTC"}"#;
+        let schedule: Schedule = serde_json::from_str(old).unwrap();
+        assert_eq!(schedule.weekdays, vec![Weekday::Monday, Weekday::Sunday]);
+        assert_eq!(serde_json::to_string(&schedule).unwrap(), old);
+
+        let old = r#"{"name":"p","description":null,"permissions":[],"effective_from":"2024-01-01T10:00:00.123456789Z","expires_at":null}"#;
+        let policy: TemporalPolicy = serde_json::from_str(old).unwrap();
+        assert_eq!(serde_json::to_string(&policy).unwrap(), old);
+
+        let bad = r#"{"weekdays":["Noday"],"start_time":"09:00:00","end_time":"17:00:00","timezone":"UTC"}"#;
+        assert!(serde_json::from_str::<Schedule>(bad).is_err());
     }
 }

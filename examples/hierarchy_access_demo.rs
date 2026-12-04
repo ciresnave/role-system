@@ -358,8 +358,8 @@ async fn demonstrate_jwt_claims_generation(
                 "hierarchy_depth": role.hierarchy_depth(),
                 "is_privileged": !role.is_leaf_role()
             },
-            "iat": chrono::Utc::now().timestamp(),
-            "exp": chrono::Utc::now().timestamp() + 3600
+            "iat": role_system::jiff::Timestamp::now().as_second(),
+            "exp": role_system::jiff::Timestamp::now().as_second() + 3600
         });
 
         println!(

@@ -206,7 +206,7 @@ pub async fn require_role_middleware(
 async fn public_handler() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "message": "This is a public endpoint",
-        "timestamp": chrono::Utc::now().to_rfc3339()
+        "timestamp": jiff::Timestamp::now().to_string()
     }))
 }
 

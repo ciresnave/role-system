@@ -272,7 +272,7 @@ fn log_permission_check(
         "resource_id": resource.id(),
         "resource_type": resource.resource_type(),
         "granted": granted,
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
         "request_id": request_id,
     });
 
@@ -294,7 +294,7 @@ fn log_role_assignment(
         "subject_id": subject.id(),
         "role_name": role.name(),
         "granted_by": granted_by,
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
         "request_id": request_id,
     });
 

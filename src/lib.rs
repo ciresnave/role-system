@@ -110,6 +110,9 @@ pub mod subject;
 pub mod telemetry;
 pub mod temporal;
 
+/// The date and time library whose types appear in this crate's public API.
+pub use jiff;
+
 #[cfg(feature = "async")]
 pub mod async_support;
 

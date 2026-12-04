@@ -301,7 +301,7 @@ fn index() -> Json<serde_json::Value> {
 fn public() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "message": "This is a public endpoint",
-        "timestamp": chrono::Utc::now().to_rfc3339()
+        "timestamp": jiff::Timestamp::now().to_string()
     }))
 }
 

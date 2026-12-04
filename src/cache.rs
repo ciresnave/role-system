@@ -1,8 +1,8 @@
 //! Fine-grained cache management for the role system.
 
 use crate::{core::UserPermissions, metrics::RoleSystemMetrics};
-use chrono::{DateTime, Utc};
 use dashmap::DashMap;
+use jiff::Timestamp;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -29,7 +29,7 @@ pub struct CacheEntry {
     /// Tags associated with this cache entry.
     pub tags: HashSet<CacheTag>,
     /// When the entry was created.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 impl CacheEntry {
@@ -38,7 +38,7 @@ impl CacheEntry {
         Self {
             permissions,
             tags,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
         }
     }
 
@@ -360,7 +360,7 @@ mod tests {
         let mut permissions_map = HashMap::new();
         permissions_map.insert("read".to_string(), crate::core::AccessResult::Granted);
         let mut permissions = UserPermissions::new(permissions_map);
-        permissions.last_updated = Utc::now() - chrono::Duration::seconds(400); // Older than typical TTL
+        permissions.last_updated = Timestamp::now() - jiff::SignedDuration::from_secs(400); // Older than typical TTL
 
         let tags = HashSet::new();
         cache.insert(key.clone(), permissions, tags);
