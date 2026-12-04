@@ -272,7 +272,7 @@ let can_edit = role_system.check_permission_with_context(
 ```rust
 // Business hours only
 let permission = Permission::with_condition("print", "documents", |ctx| {
-    let now = jiff::tz::TimeZone::UTC.to_datetime(jiff::Timestamp::now()).hour();
+    let now = role_system::jiff::tz::TimeZone::UTC.to_datetime(role_system::jiff::Timestamp::now()).hour();
     (9..17).contains(&now) // 9 AM to 5 PM
 });
 ```
