@@ -35,13 +35,13 @@ all = ["async", "persistence", "audit", "database", "telemetry"]
 [dependencies]
 serde = { version = "1.0", features = ["derive"], optional = true }
 serde_json = { version = "1.0" }
-tokio = { version = "1.46", features = ["full"], optional = true }
+tokio = { version = "1.55", features = ["full"], optional = true }
 async-trait = { version = "0.1", optional = true }
-thiserror = "2.0.12"
+thiserror = "2.0.24"
 dashmap = "6.1.0"
-log = { version = "0.4", optional = true }
-env_logger = { version = "0.11.8", optional = true }
-uuid = { version = "1.0", features = ["v4", "serde"] }
+log = { version = "0.4.35", optional = true }
+env_logger = { version = "0.11.13", optional = true }
+uuid = { version = "1.30", features = ["v4", "serde"] }
 sqlx = { version = "0.9", features = [
   "postgres",
   "sqlite",
@@ -55,18 +55,18 @@ sqlx = { version = "0.9", features = [
 opentelemetry = { version = "0.33", optional = true }
 opentelemetry-semantic-conventions = { version = "0.33", optional = true }
 num_cpus = "1.16.0"
-jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 
 [dev-dependencies]
 tokio-test = "0.4"
 criterion = "0.8.2"
-env_logger = "0.11.8"
-tokio = { version = "1.0", features = ["full"] }
+env_logger = "0.11.13"
+tokio = { version = "1.55", features = ["full"] }
 proptest = "1.0"
 mockall = "0.15.0"
 quickcheck = "1.0"
 quickcheck_macros = "1.0"
-rand = "0.10"
+rand = "0.10.5"
 
 [[bench]]
 name = "benchmark"
