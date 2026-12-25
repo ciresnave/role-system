@@ -4,3 +4,8 @@
 |---|---|---|---|
 | 1 | **Chrono exit** (RUSTSEC-2026-0543). Design: `jiff` 1, already used for time zones since 1.3.2: `Timestamp`, `civil::Time`, `civil::Weekday`, `SignedDuration`; re-export `jiff`; keep the 1.x serialized form. Breaking (chrono types are public API). | 2027-01-16 | Done: 2.0.0 published, tagged v2.0.0 (PR #12) |
 | 2 | `cargo deny` CI job (was to carry a dated ignore for RUSTSEC-2026-0543; row 1 landed with it, so there is no ignore). | 2026-12-17 | Done (PR #12) |
+| 3 | **CI job that builds `examples/middleware`** (a non-member package no CI builds, so it rotted). Comes first: it makes rows 4-7 checkable. | 2027-01-09 | Not started |
+| 4 | Port `examples/middleware/axum_middleware.rs` to axum 0.8 (`async_trait` removed, `Handler` bounds; measured 14 errors at 82b9171). Done only when its bin compiles. | 2027-01-16 | Not started |
+| 5 | Port `examples/middleware/warp_middleware.rs` to warp 0.4 (`warp::hyper`, `warp::serve`; 4 errors at 82b9171). | 2027-01-23 | Not started |
+| 6 | Port `examples/middleware/rocket_middleware.rs` to current rocket (`Outcome::Failure` gone; 14 errors, uncompilable before PR #14). | 2027-01-30 | Not started |
+| 7 | Port `examples/middleware/actix_middleware.rs` to current actix-web (5 errors, uncompilable before PR #14). | 2027-02-06 | Not started |
