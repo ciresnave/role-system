@@ -118,8 +118,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { bin: axum_middleware, feature: axum, ported: false }
-          - { bin: warp_middleware, feature: warp, ported: false }
+          - { bin: axum_middleware, feature: axum, ported: true }
+          - { bin: warp_middleware, feature: warp, ported: true }
           - { bin: rocket_middleware, feature: rocket, ported: false }
           - { bin: actix_middleware, feature: actix, ported: false }
     steps:
