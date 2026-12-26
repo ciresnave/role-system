@@ -120,8 +120,8 @@ jobs:
         include:
           - { bin: axum_middleware, feature: axum, ported: true }
           - { bin: warp_middleware, feature: warp, ported: true }
-          - { bin: rocket_middleware, feature: rocket, ported: false }
-          - { bin: actix_middleware, feature: actix, ported: false }
+          - { bin: rocket_middleware, feature: rocket, ported: true }
+          - { bin: actix_middleware, feature: actix, ported: true }
     steps:
       - uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
