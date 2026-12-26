@@ -91,7 +91,8 @@ pub struct RoleSystemConfig {
     pub enable_caching: bool,
     /// Cache TTL in seconds.
     pub cache_ttl_seconds: u64,
-    /// Whether to enable audit logging.
+    /// Accepted and stored, but not read: it has no effect today. Audit logging is switched
+    /// by the `audit` Cargo feature.
     pub enable_audit: bool,
 }
 

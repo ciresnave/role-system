@@ -665,7 +665,8 @@ where
         self
     }
 
-    /// Enable or disable audit logging.
+    /// Set `RoleSystemConfig::enable_audit`: accepted and stored, but not read, so it has no
+    /// effect today. Audit logging is switched by the `audit` Cargo feature.
     pub fn enable_audit(mut self, enabled: bool) -> Self {
         self.config.enable_audit = enabled;
         self
