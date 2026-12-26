@@ -32,5 +32,5 @@ Measured at origin/main `114705a` (crate 2.0.1). Each README claim is one of: **
 | 330 | "Lazy evaluation" | UNTESTED | no test pins it |
 | 325-330 | Performance claims | HAND | PERFORMANCE.md and `benches/`; no numbers in README |
 
-Totals: 27 rows; TEST 9, HAND 5, UNTESTED 7, FALSE 6 (some rows count in two clauses above; rows are the unit).
+Totals (counted by status column, 27 rows): TEST 10, HAND 5, UNTESTED 5, FALSE 7 (includes "as shown"/"in part" rows).
 Fix candidates, none made here: version string, FileStorage/Custom blocks (`ignore` or complete), DashMap/lock-free wording, tracing->log, LICENSE files (PM: licence text needs a human/PM source).
