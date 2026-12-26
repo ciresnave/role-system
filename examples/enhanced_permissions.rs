@@ -231,7 +231,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // answer itself is shown after the arrow.
         println!(
             "{} {}: {} ({}:{}{}) -> {}",
-            if has_permission == expected { "PASS" } else { "FAIL" },
+            if has_permission == expected {
+                "PASS"
+            } else {
+                "FAIL"
+            },
             subject.effective_name(),
             description,
             action,
