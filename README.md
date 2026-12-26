@@ -397,7 +397,7 @@ Each answer is cached per subject, action, resource (type and id) and context, a
 
 ### Audit logging
 
-With the `audit` feature the crate writes through the `log` crate: `info` for role registration, update, assignment, removal, inheritance changes and elevation; `info` for each granted check and `warn` for each denied one, naming the subject id, action and resource id (context values are not logged). Nothing is written until a `log` implementation is installed: call `role_system::init_audit_logger()` once at startup (it exists only with the `audit` feature, uses `env_logger`, honours `RUST_LOG`, and panics if a logger is already installed, so skip it if you install your own). `RoleSystemConfig::enable_audit` is stored in the configuration; the `audit` Cargo feature is what compiles the logging in.
+With the `audit` feature the crate writes through the `log` crate: `info` for role registration, update, assignment, removal, inheritance changes and elevation; `info` for each granted check and `warn` for each denied one, naming the subject id, action and resource id (context values are not logged). Nothing is written until a `log` implementation is installed: call `role_system::init_audit_logger()` once at startup (it exists only with the `audit` feature, uses `env_logger`, honours `RUST_LOG`, and panics if a logger is already installed, so skip it if you install your own). `RoleSystemConfig::enable_audit` is accepted and stored but not read, so it has no effect today: the `audit` Cargo feature is what compiles the logging in.
 
 ### Errors
 
