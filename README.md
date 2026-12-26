@@ -40,7 +40,7 @@ A flexible and powerful role-based access control (RBAC) library for Rust applic
 
 - [Middleware Examples](https://github.com/ciresnave/role-system/tree/main/examples/middleware) (actix-web, axum, rocket, warp; in the repository, not in the published crate)
 - [Web Framework Examples](https://github.com/ciresnave/role-system/tree/main/examples/web-frameworks) (older actix, axum and rocket sketches; not built by CI)
-- Multiple Storage Backends
+- Storage backends: in-memory and JSON file, plus your own (a PostgreSQL `DatabaseStorage` exists but cannot back a `RoleSystem` directly; see Storage Backends)
 - Async/Await Support
 - Custom Storage Adapters
 
@@ -325,6 +325,26 @@ impl Storage for MyStorage {
 
 `Subject::new(id)` makes a **user**. `Subject::user`, `group`, `service`, `device` and `custom(id, kind)` set the type explicitly. The type is a label: the library has no group membership, so assigning a role to a group subject does not give it to the group's members. Assign roles to each member's own subject.
 
+### Assignments
+
+`assign_role` adds a role to a subject and is idempotent: assigning a role the subject already holds is not an error. `remove_role` takes a role away from a subject only; it never deletes the role's definition, and removing a role the subject does not hold is not an error. `RoleSystem` has no method that deletes a role definition.
+
+```rust
+use role_system::{Permission, Resource, Role, RoleSystem, Subject};
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+let mut rs = RoleSystem::new();
+rs.register_role(Role::new("reader").add_permission(Permission::new("read", "documents")))?;
+let bob = Subject::user("bob");
+rs.assign_role(&bob, "reader")?;
+rs.assign_role(&bob, "reader")?; // again: fine
+rs.remove_role(&bob, "reader")?;
+rs.remove_role(&bob, "reader")?; // not held any more: fine
+assert!(!rs.check_permission(&bob, "read", &Resource::new("d", "documents"))?);
+assert!(rs.get_role("reader")?.is_some()); // the definition is still there
+# Ok(())
+# }
+```
+
 ### Permissions and matching
 
 A permission is `action:resource_type`, or `action:resource_type:instance`. `Permission::parse("read:documents:doc7")` builds one from a string (`Err` if the format is wrong), `Permission::try_new` builds one from parts, and `Permission::new` and `Permission::with_instance` panic on invalid parts: use `parse` or `try_new` for input you do not control, and `Resource::new_checked` in place of `Resource::new`. A field may be `*` as a whole (`*:documents`, `admin:*`); partial patterns such as `doc*` are not wildcards. `Permission::super_admin()` is `*:*` with no condition: it works in the sync and async APIs, so hand it out as you would root. Fields must be non-empty, at most 255 characters, and free of control characters, `'` `"` `;` `{` `}` `[` `]` `\` `<` `>` and `..`; otherwise `Error::ValidationError { field, reason, invalid_value }`. `Resource::new` panics, and `Resource::new_checked` returns `Error::ValidationError`, when the id or type contains `..` or a NUL character. Role and subject names are not validated by the library.
@@ -364,7 +384,7 @@ A condition is a closure `Fn(&HashMap<String, String>) -> bool + Send + Sync + '
 
 ### Threads and mutability
 
-`register_role`, `update_role`, `assign_role`, `remove_role`, `add_role_inheritance`, `remove_role_inheritance` and `elevate_role` take `&mut self`; `check_permission`, `check_permission_with_context`, `get_subject_roles` and `get_role` take `&self`. `RoleSystem<MemoryStorage>` is `Send + Sync`, so the same `Arc<RwLock<..>>` wrapper below works across threads (the `DashMap`s let `&self` checks run concurrently; writes still need `&mut`). To share one `RoleSystem` between threads, put it in `Arc<RwLock<..>>`. `AsyncRoleSystem` is that wrapper: it owns an `Arc<RwLock<RoleSystem<S>>>`, all its methods take `&self`, and you share it by wrapping it in an `Arc`. `AsyncRoleSystemBuilder` offers `config`, `max_hierarchy_depth`, `enable_caching`, `cache_ttl_seconds`, `enable_audit`, `build` and `build_with_storage`.
+`register_role`, `update_role`, `assign_role`, `remove_role`, `add_role_inheritance`, `remove_role_inheritance` and `elevate_role` take `&mut self`; `check_permission`, `check_permission_with_context`, `get_subject_roles` and `get_role` take `&self`. `RoleSystem<MemoryStorage>` is `Send + Sync`, so the same `Arc<RwLock<..>>` wrapper below works across threads (the `DashMap`s let `&self` checks run concurrently; writes still need `&mut`). To share one `RoleSystem` between threads, put it in `Arc<RwLock<..>>`. `AsyncRoleSystem` is that wrapper: it owns an `Arc<tokio::sync::RwLock<RoleSystem<S>>>`, all its methods take `&self`, and you share it by wrapping it in an `Arc`. `AsyncRoleSystemBuilder` offers `config`, `max_hierarchy_depth`, `enable_caching`, `cache_ttl_seconds`, `enable_audit`, `build` and `build_with_storage`.
 
 ```rust
 fn assert_send_sync<T: Send + Sync>() {}
@@ -377,11 +397,11 @@ Each answer is cached per subject, action, resource (type and id) and context, a
 
 ### Audit logging
 
-With the `audit` feature the crate writes through the `log` crate: `info` for role registration, update, assignment, removal, inheritance changes and elevation; `info` for each granted check and `warn` for each denied one, naming the subject id, action and resource id (context values are not logged). Nothing is written until a `log` implementation is installed: call `role_system::init_audit_logger()` once at startup (it exists only with the `audit` feature, uses `env_logger`, honours `RUST_LOG`, and panics if a logger is already installed, so skip it if you install your own). `RoleSystemConfig::enable_audit` is stored in the configuration; the `audit` Cargo feature is what compiles the logging in.
+With the `audit` feature the crate writes through the `log` crate: `info` for role registration, update, assignment, removal, inheritance changes and elevation; `info` for each granted check and `warn` for each denied one, naming the subject id, action and resource id (context values are not logged). Nothing is written until a `log` implementation is installed: call `role_system::init_audit_logger()` once at startup (it exists only with the `audit` feature, uses `env_logger`, honours `RUST_LOG`, and panics if a logger is already installed, so skip it if you install your own). `RoleSystemConfig::enable_audit` is stored in the configuration but nothing reads it: the `audit` Cargo feature is what compiles the logging in, and the flag does not switch it off at run time.
 
 ### Errors
 
-`check_permission` returns `Ok(true)` or `Ok(false)`; `Err` is for faults such as a storage failure or a hierarchy deeper than the limit. Registering a name twice gives `Error::RoleAlreadyExists`. The full list of variants is in the [`Error` documentation](https://docs.rs/role-system/latest/role_system/enum.Error.html).
+`check_permission` returns `Ok(true)` or `Ok(false)`; `Err` is for faults such as a storage failure or a hierarchy deeper than the limit; treat `Err` as a denial in your own code (the library does not decide that for you). Registering a name twice gives `Error::RoleAlreadyExists`. The full list of variants is in the [`Error` documentation](https://docs.rs/role-system/latest/role_system/enum.Error.html).
 
 ### Middleware examples
 
