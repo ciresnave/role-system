@@ -399,6 +399,13 @@ where
     ) -> Result<bool> {
         let _timer = self.start_timer("permission_check");
 
+        // An elevation that has ended must stop granting now, not when the cache entry that
+        // was computed while it was live expires: drop ended elevations and, if there were
+        // any, this subject's cached answers.
+        if self.config.enable_caching && self.drop_ended_elevations(subject.id()) {
+            self.clear_subject_cache(subject.id());
+        }
+
         // Create cache key that includes context hash for conditional permissions
         let context_hash = if context.is_empty() {
             String::new()
@@ -903,6 +910,18 @@ where
         }
 
         Ok(false)
+    }
+
+    /// Remove this subject's elevations that have ended. Returns whether any were removed.
+    /// Ended elevations grant nothing (`get_subject_roles` already skips them).
+    fn drop_ended_elevations(&self, subject_id: &str) -> bool {
+        let Some(mut elevations) = self.role_elevations.get_mut(subject_id) else {
+            return false;
+        };
+        let now = Instant::now();
+        let before = elevations.len();
+        elevations.retain(|elevation| !elevation.is_expired(now));
+        elevations.len() != before
     }
 
     fn clear_subject_cache(&self, subject_id: &str) {
