@@ -343,7 +343,7 @@ A condition is a closure over the context map (`HashMap<String, String>`). `chec
 
 ### Caching
 
-Each answer is cached per subject, action, resource (type and id) and context, and expires after `cache_ttl_seconds` (default 300). The cache has no size limit. A subject's entries are cleared when you assign, remove or elevate a role for it, and all entries are cleared by `update_role`. Changing the hierarchy (`add_role_inheritance`, `remove_role_inheritance`) does not clear it, so cached answers can predate the change for up to the TTL; set `cache_ttl_seconds` low or `enable_caching` off if you need them immediately.
+Each answer is cached per subject, action, resource (type and id) and context, and expires after `cache_ttl_seconds` (default 300). The cache has no size limit. A subject's entries are cleared when you assign, remove or elevate a role for it, and all entries are cleared by `update_role`. After a hierarchy change a cached answer can be up to `cache_ttl_seconds` old; set it low or turn `enable_caching` off if you need changes to show at once.
 
 ### Audit logging
 
