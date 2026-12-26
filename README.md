@@ -16,6 +16,7 @@ A flexible and powerful role-based access control (RBAC) library for Rust applic
 ✨ **Core Features**
 
 - Hierarchical Roles with inheritance
+- Subject types: user, group, service, device, custom
 - Fine-grained Permissions with wildcards
 - Dynamic Role Management and elevation
 - Context-based Conditional Permissions
@@ -24,20 +25,20 @@ A flexible and powerful role-based access control (RBAC) library for Rust applic
 🔒 **Security**
 
 - Fail-safe Default Deny
-- Comprehensive Audit Logging
-- Input Validation and Sanitization
+- Audit logging through the `log` crate (see Audit logging below)
+- Validation of permission strings (see Permissions below)
 - Security-first Design
 
 ⚡ **Performance**
 
 - Built-in Permission Caching
 - Concurrent maps (`DashMap`) for shared state
-- Optimized Pattern Matching
+- Pattern matching on whole-field `*` wildcards (see Permissions below)
 - [Detailed Performance Analysis](PERFORMANCE.md)
 
 🔧 **Integration**
 
-- [Comprehensive Middleware Examples](examples/middleware/) - **NEW!**
+- [Middleware Examples](examples/middleware/) (actix-web, axum, rocket, warp; in the repository, not in the published crate)
 - [Web Framework Examples](examples/web-frameworks/)
 - Multiple Storage Backends
 - Async/Await Support
@@ -46,21 +47,9 @@ A flexible and powerful role-based access control (RBAC) library for Rust applic
 📚 **Documentation**
 
 - Comprehensive API Docs
-- [Versioning Policy](VERSIONING.md)
+- [Versioning Policy](VERSIONING.md) and [Changelog](CHANGELOG.md) (2.0 moved date handling from `chrono` to `jiff`)
 - [Security Policy](SECURITY.md)
 - [Contributing Guide](CONTRIBUTING.md)
-
-- **Hierarchical Roles**: Support for role inheritance and hierarchy
-- **Fine-grained Permissions**: Detailed permission control with action and resource type specifications
-- **Dynamic Role Management**: Runtime role assignment, removal, and temporary elevation
-- **Conditional Permissions**: Context-based permission validation
-- **Multiple Subject Types**: Support for users, groups, services, and devices
-- **Concurrent state**: hierarchy, assignments, elevations and the cache live in `DashMap`s (sharded locks); `check_permission` takes `&self`
-- **Async Support**: Optional async/await support with Tokio
-- **Persistence**: Optional serialization support with Serde
-- **Audit Logging**: Optional audit trail through the `log` crate
-- **Caching**: Built-in permission caching for performance
-- **Flexible Storage**: Pluggable storage backends (memory, file, custom)
 
 ## Quick Start
 
@@ -216,18 +205,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Feature Flags
 
-- `async` (default): Enables async/await support with Tokio
-- `persistence`: Enables serialization support with Serde
-- `audit` (default): Enables audit logging through the `log` crate
+The default set is `async` + `audit`. Features you list add to the defaults; to drop them (for example Tokio), write `default-features = false` and list what you want.
+
+- `async` (default): async/await support with Tokio (`AsyncRoleSystem`)
+- `audit` (default): audit logging through the `log` crate
+- `persistence`: serialization with Serde, and `FileStorage`
+- `database`: PostgreSQL storage (`DatabaseStorage`, through `sqlx`); implies `async`
+- `telemetry`: OpenTelemetry integration
+- `all`: all of the above
 
 ```toml
 [dependencies]
 role-system = { version = "2.0", features = ["persistence", "audit"] }
+# without Tokio or logging:
+# role-system = { version = "2.0", default-features = false }
 ```
+
+The crate uses Rust edition 2024, so it needs Rust 1.85 or newer; it declares no `rust-version`, and CI builds on current stable.
 
 ### Storage Backends
 
-The role system supports multiple storage backends:
+The role system ships three storage backends (memory, file, PostgreSQL) and accepts your own. A `Storage` holds **roles only**: subject assignments, the role hierarchy and elevations live in memory inside `RoleSystem` and are not persisted by any backend. `RoleSystem::new()` exists for `MemoryStorage` (the default type parameter); other backends use `with_storage`.
 
 #### Memory Storage (Default)
 
@@ -238,6 +236,8 @@ let role_system = RoleSystem::<MemoryStorage>::new();
 ```
 
 #### File Storage (with `persistence` feature)
+
+`FileStorage` keeps all roles in one JSON file (a map of role name to role) and rewrites the whole file, truncating it first, after every change. The write is not atomic, and it is meant for one process: two processes sharing a file will overwrite each other. A permission that carries a condition cannot be saved; saving it returns an error. `RoleSystemConfig` fields: `max_hierarchy_depth` (10), `enable_caching` (true), `cache_ttl_seconds` (300), `enable_audit` (true).
 
 ```rust
 # #[cfg(feature = "persistence")]
@@ -253,7 +253,7 @@ let role_system = RoleSystem::with_storage(storage, config);
 
 #### Custom Storage
 
-Implement the `Storage` trait to create your own storage backend:
+Implement the synchronous `Storage` trait to create your own storage backend (there is no async storage trait; `RoleSystem` calls it while it holds `&mut self` for writes, so your implementation needs no locking of its own for that):
 
 ```rust
 use role_system::{Role, error::Result, storage::Storage};
@@ -294,6 +294,69 @@ impl Storage for DatabaseStorage {
 }
 ```
 
+## Behaviour reference
+
+### Subjects
+
+`Subject::new(id)` makes a **user**. `Subject::user`, `group`, `service`, `device` and `custom(id, kind)` set the type explicitly. The type is a label: the library has no group membership, so assigning a role to a group subject does not give it to the group's members. Assign roles to each member's own subject.
+
+### Permissions and matching
+
+A permission is `action:resource_type`, or `action:resource_type:instance`. `Permission::parse("read:documents:doc7")` builds one from a string (`Err` if the format is wrong), `Permission::try_new` builds one from parts, and `Permission::new` panics on invalid parts. A field may be `*` as a whole (`*:documents`, `admin:*`); partial patterns such as `doc*` are not wildcards. `Permission::super_admin()` is `*:*` with no condition: it works in the sync and async APIs, so hand it out as you would root. Fields must be non-empty, at most 255 characters, and free of control characters, `'` `"` `;` `{` `}` `[` `]` `\` `<` `>` and `..`; otherwise `Error::ValidationError { field, reason, invalid_value }`. `Resource::new` panics, and `Resource::new_checked` returns `Error::ValidationError`, when the id or type contains `..` or a NUL character. Role and subject names are not validated by the library.
+
+A resource id is used in matching. A permission without an instance covers every instance of its type; one with an instance (`Permission::with_instance`) covers only that id (`*` covers all). An empty resource id means "no specific instance".
+
+```rust
+use role_system::{Error, Permission, Resource, Role, RoleSystem, Subject};
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+let mut rs = RoleSystem::new();
+rs.register_role(Role::new("doc7-editor").add_permission(Permission::with_instance("write", "documents", "doc7")))?;
+rs.register_role(Role::new("admin").add_permission(Permission::super_admin()))?;
+
+let alice = Subject::user("alice");
+// An unknown subject is denied with Ok(false), not an error
+assert!(!rs.check_permission(&alice, "write", &Resource::new("doc7", "documents"))?);
+// Assigning a role that was never registered is an error
+assert!(matches!(rs.assign_role(&alice, "nope"), Err(Error::RoleNotFound(_))));
+
+rs.assign_role(&alice, "doc7-editor")?;
+assert!(rs.check_permission(&alice, "write", &Resource::new("doc7", "documents"))?);
+assert!(!rs.check_permission(&alice, "write", &Resource::new("doc8", "documents"))?);
+
+assert_eq!(Permission::parse("read:documents:doc7")?.instance(), Some("doc7"));
+assert!(Permission::parse("read").is_err());
+assert!(Permission::try_new("re;ad", "documents").is_err());
+
+rs.elevate_role(&alice, "admin", None)?; // None: no expiry
+assert!(rs.check_permission(&alice, "delete", &Resource::new("x", "anything"))?);
+# Ok(())
+# }
+```
+
+### Conditions
+
+A condition is a closure over the context map (`HashMap<String, String>`). `check_permission` runs it with an empty map; `check_permission_with_context` passes yours. The library does not read the clock or verify the context: whatever the caller puts in the map is what the closure sees, so build the context from trusted data. A panic inside a closure is not caught and unwinds into the caller. Conditions cannot be persisted.
+
+### Threads and mutability
+
+`register_role`, `update_role`, `assign_role`, `remove_role`, `add_role_inheritance`, `remove_role_inheritance` and `elevate_role` take `&mut self`; `check_permission`, `check_permission_with_context`, `get_subject_roles` and `get_role` take `&self`. To share one `RoleSystem` between threads, put it in `Arc<RwLock<..>>`. `AsyncRoleSystem` is that wrapper: it owns an `Arc<RwLock<RoleSystem<S>>>`, all its methods take `&self`, and you share it by wrapping it in an `Arc`. `AsyncRoleSystemBuilder` offers `config`, `max_hierarchy_depth`, `enable_caching`, `cache_ttl_seconds`, `enable_audit`, `build` and `build_with_storage`.
+
+### Caching
+
+Each answer is cached per subject, action, resource (type and id) and context, and expires after `cache_ttl_seconds` (default 300). The cache has no size limit. A subject's entries are cleared when you assign, remove or elevate a role for it, and all entries are cleared by `update_role`. Changing the hierarchy (`add_role_inheritance`, `remove_role_inheritance`) does not clear it, so cached answers can predate the change for up to the TTL; set `cache_ttl_seconds` low or `enable_caching` off if you need them immediately.
+
+### Audit logging
+
+With the `audit` feature the crate writes through the `log` crate: `info` for role registration, update, assignment, removal, inheritance changes and elevation; `info` for each granted check and `warn` for each denied one, naming the subject id, action and resource id (context values are not logged). Nothing is written until a `log` implementation is installed: call `role_system::init_audit_logger()` once (it uses `env_logger`, so set `RUST_LOG`), or install your own logger.
+
+### Errors
+
+`check_permission` returns `Ok(true)` or `Ok(false)`; `Err` is for faults such as a storage failure or a hierarchy deeper than the limit. Registering a name twice gives `Error::RoleAlreadyExists`.
+
+### Middleware examples
+
+`examples/middleware/` has one program per framework (actix-web 4, axum 0.8, rocket 0.5, warp 0.4). They are in the repository, not shipped in the crate, and no middleware crate is provided: copy and adapt. Each decodes a JWT and maps its role claims to subjects itself; the library only sees the resulting `Subject`.
+
 ## Architecture
 
 ### Core Components
@@ -319,20 +382,27 @@ Permissions follow the format `action:resource_type`:
 Roles can inherit from other roles, creating a hierarchy:
 
 ```rust
-# use role_system::{Role, RoleSystem};
+# use role_system::{Permission, Resource, Role, RoleSystem, Subject};
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let mut role_system = RoleSystem::new();
-# for name in ["reader", "writer", "admin"] {
-#     role_system.register_role(Role::new(name))?;
-# }
-// admin inherits all permissions from writer
+# role_system.register_role(Role::new("reader").add_permission(Permission::new("read", "documents")))?;
+# role_system.register_role(Role::new("writer"))?;
+# role_system.register_role(Role::new("admin"))?;
+// admin inherits all permissions from writer (the first name inherits from the second)
 role_system.add_role_inheritance("admin", "writer")?;
 
 // writer inherits all permissions from reader
 role_system.add_role_inheritance("writer", "reader")?;
+
+// A subject holding only `admin` can read, through two levels of inheritance
+let boss = Subject::user("boss");
+role_system.assign_role(&boss, "admin")?;
+assert!(role_system.check_permission(&boss, "read", &Resource::new("doc1", "documents"))?);
 # Ok(())
 # }
 ```
+
+Both roles must be registered first (`Error::RoleNotFound` otherwise). A cycle is refused with `Error::CircularDependency`, and a chain deeper than `max_hierarchy_depth` (default 10) with `Error::MaxDepthExceeded`.
 
 ### Subject Types
 
@@ -346,7 +416,7 @@ The system supports different types of subjects:
 
 ### Temporary Role Elevation
 
-Users can be temporarily granted additional roles:
+Subjects can be temporarily granted additional roles. A `Some(duration)` elevation stops counting once the duration has passed (checked when permissions are computed; no background task). `None` never expires. There is no call to revoke an elevation early, and the library does not decide who may elevate: authorise the caller before calling it.
 
 ```rust
 # use role_system::{Role, RoleSystem, Subject};
