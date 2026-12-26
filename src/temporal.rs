@@ -441,6 +441,56 @@ mod tests {
         rfc3339.parse().unwrap()
     }
 
+    fn all_days() -> Vec<Weekday> {
+        use Weekday::*;
+        vec![Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday]
+    }
+
+    #[test]
+    fn absolute_bounds_are_inclusive_at_the_exact_instant() {
+        let from = at("2026-12-01T00:00:00Z");
+        let until = at("2026-12-02T00:00:00Z");
+        let p = TemporalPermission::new(Permission::new("read", "docs"))
+            .valid_from(from)
+            .valid_until(until);
+        assert!(p.is_valid_at(from), "valid exactly at valid_from");
+        assert!(p.is_valid_at(until), "valid exactly at valid_until");
+        assert!(!p.is_valid_at(from - SignedDuration::from_secs(1)));
+        assert!(!p.is_valid_at(until + SignedDuration::from_secs(1)));
+    }
+
+    #[test]
+    fn overnight_schedule_includes_both_ends_and_excludes_the_day_gap() {
+        // 22:00 - 06:00 UTC, every day.
+        let s = Schedule::new(
+            all_days(),
+            Time::new(22, 0, 0, 0).unwrap(),
+            Time::new(6, 0, 0, 0).unwrap(),
+            "UTC".to_string(),
+        );
+        assert!(s.is_valid_at(at("2026-12-28T22:00:00Z")), "start is inclusive");
+        assert!(s.is_valid_at(at("2026-12-28T23:30:00Z")), "late evening");
+        assert!(s.is_valid_at(at("2026-12-28T03:00:00Z")), "early morning");
+        assert!(s.is_valid_at(at("2026-12-28T06:00:00Z")), "end is inclusive");
+        assert!(!s.is_valid_at(at("2026-12-28T06:00:01Z")), "just after end");
+        assert!(!s.is_valid_at(at("2026-12-28T21:59:59Z")), "just before start");
+        assert!(!s.is_valid_at(at("2026-12-28T12:00:00Z")), "midday gap");
+    }
+
+    #[test]
+    fn same_day_schedule_includes_both_ends() {
+        let s = Schedule::new(
+            all_days(),
+            Time::new(9, 0, 0, 0).unwrap(),
+            Time::new(17, 0, 0, 0).unwrap(),
+            "UTC".to_string(),
+        );
+        assert!(s.is_valid_at(at("2026-12-28T09:00:00Z")));
+        assert!(s.is_valid_at(at("2026-12-28T17:00:00Z")));
+        assert!(!s.is_valid_at(at("2026-12-28T08:59:59Z")));
+        assert!(!s.is_valid_at(at("2026-12-28T17:00:01Z")));
+    }
+
     #[test]
     fn test_temporal_permission_time_bounds() {
         let permission = Permission::new("read", "documents");
