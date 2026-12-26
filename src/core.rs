@@ -261,6 +261,9 @@ where
             .or_default()
             .insert(parent.to_string());
 
+        // The hierarchy changed: any cached answer may now be wrong.
+        self.clear_role_cache(child);
+
         #[cfg(feature = "audit")]
         info!("Role inheritance added: '{child}' inherits from '{parent}'");
 
@@ -276,6 +279,9 @@ where
                 self.role_hierarchy.remove(child);
             }
         }
+
+        // The hierarchy changed: any cached answer may now be wrong.
+        self.clear_role_cache(child);
 
         #[cfg(feature = "audit")]
         info!("Role inheritance removed: '{child}' no longer inherits from '{parent}'");
