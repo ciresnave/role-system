@@ -28,3 +28,17 @@ Measured at origin/main `114705a` (crate 2.0.1); README and LICENSE rows revised
 | Performance | numbers in PERFORMANCE.md, `benches/` | HAND | README itself gives no numbers |
 
 Totals (counted by status column, 22 rows): TEST 10, HAND 9, UNTESTED 3, FALSE 0. The 7 FALSE rows of the first census (version, FileStorage block, Custom block, lock-free wording, tracing, missing LICENSE files, and the unrunnable fragments) are corrected in README.md and the two LICENSE files.
+
+## Why 27 rows became 22 (nothing was dropped)
+
+Old row numbers are the first census's order (27 rows, commit c07a395).
+- 2-4 (Basic, Conditional, Async examples) -> one row "Basic, Conditional, Async examples" (merged; same doctest file).
+- 5-7 (Memory, FileStorage, Custom storage) -> one row "Memory, File, Custom storage" (merged; FALSE -> TEST: blocks rewritten, now compile).
+- 8 (hierarchy/elevation fragments) -> row "Role Hierarchy, Temporary Elevation" (UNTESTED -> TEST: setup lines added, doctest).
+- 9 + 17 (hierarchical roles; cycle prevention) -> one row, same cycle tests.
+- 14 + 15 (DashMap "without locks"; lock-free) -> one row "Concurrent maps" (FALSE -> HAND: text now states sharded locks, src/core.rs:142-148).
+- 13 (audit/validation), 25, 26 (production-ready, lazy evaluation) -> input validation became its own HAND row (src/error.rs:182, :236); "comprehensive", "production-ready", "lazy evaluation" fold into one UNTESTED judgement row. (-1 net.)
+- 22 (middleware / web-framework examples) split into two rows (+1): middleware TEST (CI), web-frameworks UNTESTED.
+- New row (+1): `check_permission` takes `&self`, now stated in the README, TEST by the doctests.
+- 1 (version, two README lines) FALSE -> HAND; 20 (tracing) -> row "Audit through the `log` crate" FALSE -> HAND; 24 (LICENSE links) FALSE -> HAND; others carried unchanged.
+Arithmetic: 27 - 2 - 2 - 1 - 1 - 1 + 1 + 1 = 22.
