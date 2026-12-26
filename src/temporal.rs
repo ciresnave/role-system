@@ -443,7 +443,9 @@ mod tests {
 
     fn all_days() -> Vec<Weekday> {
         use Weekday::*;
-        vec![Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday]
+        vec![
+            Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday,
+        ]
     }
 
     #[test]
@@ -468,12 +470,21 @@ mod tests {
             Time::new(6, 0, 0, 0).unwrap(),
             "UTC".to_string(),
         );
-        assert!(s.is_valid_at(at("2026-12-28T22:00:00Z")), "start is inclusive");
+        assert!(
+            s.is_valid_at(at("2026-12-28T22:00:00Z")),
+            "start is inclusive"
+        );
         assert!(s.is_valid_at(at("2026-12-28T23:30:00Z")), "late evening");
         assert!(s.is_valid_at(at("2026-12-28T03:00:00Z")), "early morning");
-        assert!(s.is_valid_at(at("2026-12-28T06:00:00Z")), "end is inclusive");
+        assert!(
+            s.is_valid_at(at("2026-12-28T06:00:00Z")),
+            "end is inclusive"
+        );
         assert!(!s.is_valid_at(at("2026-12-28T06:00:01Z")), "just after end");
-        assert!(!s.is_valid_at(at("2026-12-28T21:59:59Z")), "just before start");
+        assert!(
+            !s.is_valid_at(at("2026-12-28T21:59:59Z")),
+            "just before start"
+        );
         assert!(!s.is_valid_at(at("2026-12-28T12:00:00Z")), "midday gap");
     }
 
