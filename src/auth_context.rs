@@ -191,4 +191,81 @@ mod tests {
         assert!(context.is_valid());
         assert_eq!(context.get_roles().len(), 2);
     }
+
+    fn payload_of(pairs: &[(&str, &str)]) -> std::collections::HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn jwt_context_reports_an_invalid_token_as_invalid() {
+        let context = JwtContext::new("u".to_string(), vec![], false, payload_of(&[]));
+        assert!(!context.is_valid());
+    }
+
+    #[test]
+    fn jwt_context_returns_its_payload_not_a_default() {
+        let context = JwtContext::new(
+            "u".to_string(),
+            vec![],
+            true,
+            payload_of(&[("iss", "auth-system"), ("exp", "1625097600")]),
+        );
+        let payload = context.get_context();
+        assert_eq!(payload.len(), 2);
+        assert_eq!(payload.get("iss").map(String::as_str), Some("auth-system"));
+        assert_eq!(payload.get("exp").map(String::as_str), Some("1625097600"));
+    }
+
+    #[test]
+    fn jwt_context_scopes_are_exactly_the_granted_ones() {
+        let context = JwtContext::new(
+            "u".to_string(),
+            vec!["read:users".to_string(), "write:posts".to_string()],
+            true,
+            payload_of(&[]),
+        );
+        assert_eq!(
+            context.get_granted_scopes(),
+            vec!["read:users", "write:posts"]
+        );
+    }
+
+    #[test]
+    fn session_context_reports_an_inactive_session_as_invalid() {
+        let context = SessionContext::new("u".to_string(), vec![], false, payload_of(&[]));
+        assert!(!context.is_valid());
+    }
+
+    #[test]
+    fn session_context_returns_its_data_not_a_default() {
+        let context = SessionContext::new(
+            "u".to_string(),
+            vec![],
+            true,
+            payload_of(&[("last_login", "2023-01-01T00:00:00Z")]),
+        );
+        let data = context.get_context();
+        assert_eq!(data.len(), 1);
+        assert_eq!(
+            data.get("last_login").map(String::as_str),
+            Some("2023-01-01T00:00:00Z")
+        );
+    }
+
+    #[test]
+    fn session_context_scopes_prefix_each_role_in_order() {
+        let context = SessionContext::new(
+            "u".to_string(),
+            vec!["admin".to_string(), "editor".to_string()],
+            true,
+            payload_of(&[]),
+        );
+        assert_eq!(
+            context.get_granted_scopes(),
+            vec!["role:admin", "role:editor"]
+        );
+    }
 }
