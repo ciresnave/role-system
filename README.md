@@ -229,6 +229,29 @@ The role system ships an in-memory backend and a JSON file backend (`persistence
 
 `DatabaseStorage` (feature `database`) connects with `DatabaseStorage::new(database_url)` or `new_with_prefix`, creates its tables (default prefix `rbac_`) on connect, and offers async methods of its own (`store_role_async`, `get_role_async`, `list_roles_async`, and so on). Its implementation of the synchronous `Storage` trait returns an error from every method (a unit test, `sync_storage_methods_return_err_and_do_not_touch_the_database`, pins this), so today it cannot be the storage of a `RoleSystem`; use its async methods directly, or load roles from it and register them in a memory-backed system. Without the `database` feature, `DatabaseStorage::new` returns an error.
 
+To keep roles in PostgreSQL, wrap the database in `DatabaseBackedRoleSystem` (features `database` and `async`):
+
+```rust
+# #[cfg(feature = "database")]
+# async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+use role_system::{Permission, Role, Subject};
+use role_system::database::{DatabaseBackedRoleSystem, DatabaseStorage};
+
+let db = DatabaseStorage::new("postgresql://user:pass@localhost/app").await?;
+// Loads every stored role into memory; an error (not a smaller set) if one cannot be loaded.
+let system = DatabaseBackedRoleSystem::from_database(db).await?;
+
+// Roles are written to the database first, and to memory only if that succeeded.
+system.register_role(Role::new("reader").add_permission(Permission::new("read", "documents"))).await?;
+
+// Assignments, hierarchy and elevations are in memory only (see below).
+system.system().assign_role(&Subject::user("alice"), "reader").await?;
+# Ok(())
+# }
+```
+
+Only roles are stored. Subject assignments, the role hierarchy and elevations live in memory, so a restart loses them: re-create them from your own records.
+
 #### Memory Storage (Default)
 
 ```rust

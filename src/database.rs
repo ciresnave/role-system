@@ -549,6 +549,81 @@ impl DatabaseStorage {
     }
 }
 
+/// An async role system whose **roles** are stored in PostgreSQL.
+///
+/// `DatabaseStorage` cannot be the `Storage` of a [`RoleSystem`](crate::RoleSystem) (its
+/// synchronous methods return an error), so this type pairs it with a memory-backed
+/// [`AsyncRoleSystem`](crate::AsyncRoleSystem):
+///
+/// - [`from_database`](Self::from_database) loads every stored role into memory, and returns
+///   an error (not a smaller role set) if any role cannot be loaded;
+/// - [`register_role`](Self::register_role) and [`update_role`](Self::update_role) write to
+///   the database first and change memory only when that write succeeded, so a failing
+///   database leaves memory unchanged;
+/// - everything else (subject assignments, the role hierarchy, elevations, permission checks)
+///   goes through [`system`](Self::system) and lives in memory only: **a restart loses
+///   assignments and hierarchy**; re-create them from your own records.
+#[cfg(all(feature = "database", feature = "async"))]
+pub struct DatabaseBackedRoleSystem {
+    db: tokio::sync::Mutex<DatabaseStorage>,
+    system: crate::async_support::AsyncRoleSystem<crate::storage::MemoryStorage>,
+}
+
+#[cfg(all(feature = "database", feature = "async"))]
+impl DatabaseBackedRoleSystem {
+    /// Load all roles stored in `db` into a new memory-backed system.
+    pub async fn from_database(db: DatabaseStorage) -> Result<Self> {
+        let names = db.list_roles_async().await?;
+        let roles = load_listed_roles(names, |name| {
+            let db = &db;
+            async move { db.get_role_async(&name).await }
+        })
+        .await?;
+        let system = crate::async_support::AsyncRoleSystem::new(crate::RoleSystem::new());
+        for role in roles {
+            system.register_role(role).await?;
+        }
+        Ok(Self {
+            db: tokio::sync::Mutex::new(db),
+            system,
+        })
+    }
+
+    /// The memory-backed system: assignments, hierarchy, elevations and permission checks.
+    pub fn system(&self) -> &crate::async_support::AsyncRoleSystem<crate::storage::MemoryStorage> {
+        &self.system
+    }
+
+    /// Register a new role: written to the database first, then to memory. If the database
+    /// write fails the role is not added to memory and the error is returned.
+    pub async fn register_role(&self, role: Role) -> Result<()> {
+        let mut db = self.db.lock().await;
+        if self.system.get_role(role.name()).await?.is_some() {
+            return Err(Error::RoleAlreadyExists(role.name().to_string()));
+        }
+        db.store_role_async(role.clone()).await?;
+        if let Err(e) = self.system.register_role(role.clone()).await {
+            // Memory refused after the database accepted: undo the database write.
+            let _ = db.delete_role_async(role.name()).await;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Replace an existing role: written to the database first, then to memory. If the
+    /// database write fails the role in memory is unchanged and the error is returned.
+    pub async fn update_role(&self, role: Role) -> Result<()> {
+        let mut db = self.db.lock().await;
+        if self.system.get_role(role.name()).await?.is_none() {
+            return Err(Error::RoleNotFound(role.name().to_string()));
+        }
+        db.store_role_async(role.clone()).await?;
+        self.system
+            .atomic_role_operations(move |rs| rs.update_role(role))
+            .await
+    }
+}
+
 #[cfg(feature = "database")]
 /// Database connection statistics.
 #[derive(Debug, Clone)]
@@ -572,6 +647,26 @@ impl DatabaseStorage {
     }
 }
 
+/// Load every listed role with `get`. A listed role that cannot be loaded is an error, so a
+/// partial load never passes as a complete one.
+#[cfg(all(feature = "database", feature = "async"))]
+async fn load_listed_roles<F, Fut>(names: Vec<String>, get: F) -> Result<Vec<Role>>
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = Result<Option<Role>>>,
+{
+    let mut roles = Vec::with_capacity(names.len());
+    for name in names {
+        let role = get(name.clone()).await?.ok_or_else(|| {
+            Error::Storage(format!(
+                "role '{name}' is listed in the database but could not be loaded"
+            ))
+        })?;
+        roles.push(role);
+    }
+    Ok(roles)
+}
+
 #[cfg(all(test, feature = "database"))]
 mod tests {
     use super::*;
@@ -593,6 +688,32 @@ mod tests {
     /// Pins what the README says: the synchronous `Storage` methods of `DatabaseStorage`
     /// return an error (use the `*_async` methods). Needs no server: the pool is lazy.
     #[tokio::test]
+    async fn a_listed_role_that_cannot_be_loaded_is_an_error_not_a_smaller_set() {
+        let names = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        let err = load_listed_roles(names, |name| async move {
+            // "b" is listed but missing when fetched.
+            if name == "b" {
+                Ok(None)
+            } else {
+                Ok(Some(Role::new(name)))
+            }
+        })
+        .await;
+        let msg = err.expect_err("partial load must be an error").to_string();
+        assert!(msg.contains("'b'"), "error names the missing role: {msg}");
+    }
+
+    #[tokio::test]
+    async fn a_complete_listing_loads_every_role_in_order() {
+        let names = vec!["a".to_string(), "b".to_string()];
+        let roles = load_listed_roles(names, |name| async move { Ok(Some(Role::new(name))) })
+            .await
+            .unwrap();
+        let got: Vec<&str> = roles.iter().map(|r| r.name()).collect();
+        assert_eq!(got, ["a", "b"]);
+    }
+
+    #[tokio::test]
     async fn sync_storage_methods_return_err_and_do_not_touch_the_database() {
         let mut storage = DatabaseStorage {
             pool: PgPool::connect_lazy("postgresql://nobody:none@127.0.0.1:1/none")
@@ -607,6 +728,103 @@ mod tests {
         assert!(Storage::list_roles(&storage).is_err());
         assert!(Storage::update_role(&mut storage, role).is_err());
         assert_eq!(Storage::role_count(&storage), 0);
+    }
+
+    /// A database that cannot be reached: every operation fails quickly. No server needed.
+    fn unreachable_db() -> DatabaseStorage {
+        DatabaseStorage {
+            pool: sqlx::postgres::PgPoolOptions::new()
+                .acquire_timeout(std::time::Duration::from_millis(300))
+                .connect_lazy("postgresql://nobody:none@127.0.0.1:1/none")
+                .expect("lazy pool"),
+            table_prefix: "rbac_".to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn from_database_with_an_unreachable_database_is_an_error() {
+        assert!(
+            DatabaseBackedRoleSystem::from_database(unreachable_db())
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failing_database_write_leaves_memory_unchanged() {
+        // Build the wrapper by hand: from_database would (rightly) refuse this database.
+        let backed = DatabaseBackedRoleSystem {
+            db: tokio::sync::Mutex::new(unreachable_db()),
+            system: crate::async_support::AsyncRoleSystem::new(crate::RoleSystem::new()),
+        };
+        let err = backed.register_role(Role::new("ghost")).await;
+        assert!(err.is_err());
+        assert!(backed.system().get_role("ghost").await.unwrap().is_none());
+
+        // update_role: seed memory only, then a failing write must not change it
+        backed
+            .system()
+            .register_role(Role::new("kept").with_description("old"))
+            .await
+            .unwrap();
+        let err = backed
+            .update_role(Role::new("kept").with_description("new"))
+            .await;
+        assert!(err.is_err());
+        let still = backed.system().get_role("kept").await.unwrap().unwrap();
+        assert_eq!(still.description(), Some("old"));
+    }
+
+    // The next two need a running PostgreSQL (the CI `Test Suite` job starts one).
+    #[tokio::test]
+    async fn from_database_loads_roles_written_by_register_role() {
+        let url = std::env::var("DATABASE_URL")
+            .unwrap_or_else(|_| "postgresql://postgres:password@localhost/rbac_test".to_string());
+        let db = DatabaseStorage::new_with_prefix(&url, "rbac_backed1_".to_string())
+            .await
+            .expect("Failed to setup test database");
+        let backed = DatabaseBackedRoleSystem::from_database(db).await.unwrap();
+        let name = format!("backed-{}", uuid::Uuid::new_v4().simple());
+        backed
+            .register_role(Role::new(name.clone()).add_permission(Permission::new("read", "docs")))
+            .await
+            .unwrap();
+        assert!(matches!(
+            backed.register_role(Role::new(name.clone())).await,
+            Err(Error::RoleAlreadyExists(_))
+        ));
+
+        // a second system loading from the same tables sees the role
+        let db2 = DatabaseStorage::new_with_prefix(&url, "rbac_backed1_".to_string())
+            .await
+            .unwrap();
+        let again = DatabaseBackedRoleSystem::from_database(db2).await.unwrap();
+        assert!(again.system().get_role(&name).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn update_role_writes_through_to_the_database() {
+        let url = std::env::var("DATABASE_URL")
+            .unwrap_or_else(|_| "postgresql://postgres:password@localhost/rbac_test".to_string());
+        let db = DatabaseStorage::new_with_prefix(&url, "rbac_backed2_".to_string())
+            .await
+            .expect("Failed to setup test database");
+        let backed = DatabaseBackedRoleSystem::from_database(db).await.unwrap();
+        let name = format!("upd-{}", uuid::Uuid::new_v4().simple());
+        backed
+            .register_role(Role::new(name.clone()).with_description("one"))
+            .await
+            .unwrap();
+        backed
+            .update_role(Role::new(name.clone()).with_description("two"))
+            .await
+            .unwrap();
+        let db2 = DatabaseStorage::new_with_prefix(&url, "rbac_backed2_".to_string())
+            .await
+            .unwrap();
+        let again = DatabaseBackedRoleSystem::from_database(db2).await.unwrap();
+        let loaded = again.system().get_role(&name).await.unwrap().unwrap();
+        assert_eq!(loaded.description(), Some("two"));
     }
 
     #[tokio::test]
