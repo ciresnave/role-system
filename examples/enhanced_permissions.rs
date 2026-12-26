@@ -156,6 +156,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "documents",
             Some("any_doc"),
             "Super admin can read any document",
+            true,
         ),
         (
             &super_admin,
@@ -163,6 +164,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "system",
             None,
             "Super admin can delete system resources",
+            true,
         ),
         (
             &tenant_admin_user,
@@ -170,6 +172,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "documents",
             Some("tenant_123"),
             "Tenant admin can admin their documents",
+            true,
         ),
         (
             &tenant_admin_user,
@@ -177,6 +180,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "documents",
             Some("tenant_456"),
             "Tenant admin CANNOT admin other tenant's documents",
+            false,
         ),
         (
             &editor_user,
@@ -184,6 +188,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "documents",
             Some("doc_456"),
             "Editor can edit assigned document",
+            true,
         ),
         (
             &editor_user,
@@ -191,6 +196,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "documents",
             Some("doc_789"),
             "Editor CANNOT edit other documents",
+            false,
         ),
         (
             &viewer_user,
@@ -198,6 +204,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "documents",
             Some("any_doc"),
             "Viewer can read any document",
+            true,
         ),
         (
             &viewer_user,
@@ -205,10 +212,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "documents",
             Some("any_doc"),
             "Viewer CANNOT edit documents",
+            false,
         ),
     ];
 
-    for (subject, action, resource, instance, description) in test_cases {
+    for (subject, action, resource, instance, description, expected) in test_cases {
         let has_permission = if let Some(inst) = instance {
             let resource_obj = Resource::new(inst, resource);
             rbac.check_permission(subject, action, &resource_obj)
@@ -219,14 +227,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .unwrap_or(false)
         };
 
+        // PASS means the result matches what the label expects; the granted/denied
+        // answer itself is shown after the arrow.
         println!(
-            "{} {}: {} ({}:{}{})",
-            if has_permission { "✅" } else { "❌" },
+            "{} {}: {} ({}:{}{}) -> {}",
+            if has_permission == expected {
+                "PASS"
+            } else {
+                "FAIL"
+            },
             subject.effective_name(),
             description,
             action,
             resource,
-            instance.map(|i| format!(":{}", i)).unwrap_or_default()
+            instance.map(|i| format!(":{}", i)).unwrap_or_default(),
+            if has_permission { "granted" } else { "denied" }
         );
     }
 

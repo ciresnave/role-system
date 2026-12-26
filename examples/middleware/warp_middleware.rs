@@ -291,8 +291,8 @@ async fn custom_permission_handler(
     user: AuthenticatedUser,
     params: HashMap<String, String>,
 ) -> Result<impl Reply, Infallible> {
-    let action = params.get("action").unwrap_or(&"unknown".to_string());
-    let resource = params.get("resource").unwrap_or(&"unknown".to_string());
+    let action = params.get("action").map_or("unknown", String::as_str);
+    let resource = params.get("resource").map_or("unknown", String::as_str);
 
     let response = ApiResponse::success(serde_json::json!({
         "message": "Custom permission check passed",

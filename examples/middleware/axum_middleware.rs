@@ -12,7 +12,7 @@
 
 use axum::{
     Json, Router,
-    extract::{FromRequestParts, Path, Query, State},
+    extract::{FromRef, FromRequestParts, Path, Query, State},
     http::{HeaderMap, StatusCode, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -58,7 +58,6 @@ struct Claims {
 /// Extractor that provides an authenticated user
 /// This will automatically check if the user is authenticated
 /// and return a 401 if not
-#[axum::async_trait]
 impl<S> FromRequestParts<S> for AuthenticatedUser
 where
     S: Send + Sync,
@@ -84,17 +83,44 @@ where
     }
 }
 
-/// Extractor that requires specific permissions
-pub struct RequirePermission<const ACTION: &'static str, const RESOURCE: &'static str> {
-    pub user: AuthenticatedUser,
+/// Names the action and resource type a [`RequirePermission`] extractor checks.
+///
+/// Axum 0.8 on stable Rust cannot take `&'static str` const generics, so each
+/// requirement is a small marker type implementing this trait.
+pub trait PermissionSpec {
+    const ACTION: &'static str;
+    const RESOURCE: &'static str;
 }
 
-#[axum::async_trait]
-impl<S, const ACTION: &'static str, const RESOURCE: &'static str> FromRequestParts<S>
-    for RequirePermission<ACTION, RESOURCE>
+pub struct ReadDocuments;
+impl PermissionSpec for ReadDocuments {
+    const ACTION: &'static str = "read";
+    const RESOURCE: &'static str = "documents";
+}
+
+pub struct WriteDocuments;
+impl PermissionSpec for WriteDocuments {
+    const ACTION: &'static str = "write";
+    const RESOURCE: &'static str = "documents";
+}
+
+pub struct AdminEverything;
+impl PermissionSpec for AdminEverything {
+    const ACTION: &'static str = "admin";
+    const RESOURCE: &'static str = "*";
+}
+
+/// Extractor that requires the permission named by `P`
+pub struct RequirePermission<P> {
+    pub user: AuthenticatedUser,
+    _permission: std::marker::PhantomData<P>,
+}
+
+impl<S, P> FromRequestParts<S> for RequirePermission<P>
 where
     S: Send + Sync,
-    AppState: FromRequestParts<S, Rejection = std::convert::Infallible>,
+    AppState: FromRef<S>,
+    P: PermissionSpec + Send,
 {
     type Rejection = StatusCode;
 
@@ -103,31 +129,32 @@ where
         let user = AuthenticatedUser::from_request_parts(parts, state).await?;
 
         // Get the app state to access role system
-        let Ok(app_state) = AppState::from_request_parts(parts, state).await else {
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
-        };
+        let app_state = AppState::from_ref(state);
 
         // Check permission
         let subject = Subject::user(&user.user_id);
-        let resource = Resource::new("api", RESOURCE);
+        let resource = Resource::new("api", P::RESOURCE);
 
         let has_permission = app_state
             .role_system
-            .check_permission(&subject, ACTION, &resource)
+            .check_permission(&subject, P::ACTION, &resource)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
         if !has_permission {
             return Err(StatusCode::FORBIDDEN);
         }
 
-        Ok(RequirePermission { user })
+        Ok(RequirePermission {
+            user,
+            _permission: std::marker::PhantomData,
+        })
     }
 }
 
-/// Type alias for common permission extractors
-pub type RequireRead<const RESOURCE: &'static str> = RequirePermission<"read", RESOURCE>;
-pub type RequireWrite<const RESOURCE: &'static str> = RequirePermission<"write", RESOURCE>;
-pub type RequireAdmin = RequirePermission<"admin", "*">;
+/// Type aliases for the common permission extractors
+pub type RequireReadDocuments = RequirePermission<ReadDocuments>;
+pub type RequireWriteDocuments = RequirePermission<WriteDocuments>;
+pub type RequireAdmin = RequirePermission<AdminEverything>;
 
 // =============================================================================
 // Middleware Functions
@@ -163,39 +190,29 @@ pub async fn auth_middleware(
     Ok(response)
 }
 
-/// Role-based authorization middleware
-pub async fn require_role_middleware(
-    required_role: &str,
-) -> impl Fn(
-    State<AppState>,
-    AuthenticatedUser,
-    axum::extract::Request,
-    Next,
-)
-    -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Response, StatusCode>> + Send>>
-+ Clone {
-    let required_role = required_role.to_string();
+/// Role-based authorization middleware: only users holding `required_role` get through.
+///
+/// Wire it up with a closure, e.g.
+/// `middleware::from_fn_with_state(state, |s, u, r, n| require_role("editor", s, u, r, n))`.
+#[allow(dead_code)]
+pub async fn require_role(
+    required_role: &'static str,
+    State(state): State<AppState>,
+    user: AuthenticatedUser,
+    request: axum::extract::Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    let subject = Subject::user(&user.user_id);
+    let user_roles = state
+        .role_system
+        .get_subject_roles(&subject)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    move |State(state): State<AppState>,
-          user: AuthenticatedUser,
-          request: axum::extract::Request,
-          next: Next| {
-        let required_role = required_role.clone();
-        Box::pin(async move {
-            // Check if user has required role
-            let subject = Subject::user(&user.user_id);
-            let user_roles = state
-                .role_system
-                .get_subject_roles(&subject)
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-            if !user_roles.contains(&required_role) {
-                return Err(StatusCode::FORBIDDEN);
-            }
-
-            Ok(next.run(request).await)
-        })
+    if !user_roles.iter().any(|r| r == required_role) {
+        return Err(StatusCode::FORBIDDEN);
     }
+
+    Ok(next.run(request).await)
 }
 
 // =============================================================================
@@ -235,7 +252,7 @@ async fn admin_handler(admin: RequireAdmin) -> Json<serde_json::Value> {
 
 /// Document handler with read permission
 async fn read_document_handler(
-    reader: RequireRead<"documents">,
+    reader: RequireReadDocuments,
     Path(doc_id): Path<String>,
 ) -> Json<serde_json::Value> {
     Json(serde_json::json!({
@@ -251,10 +268,10 @@ async fn read_document_handler(
 
 /// Document creation handler with write permission
 async fn create_document_handler(
-    writer: RequireWrite<"documents">,
+    writer: RequireWriteDocuments,
     Json(payload): Json<CreateDocumentRequest>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    Json(serde_json::json!({
+    Ok(Json(serde_json::json!({
         "message": "Document created successfully",
         "created_by": writer.user.user_id,
         "document": {
@@ -262,8 +279,7 @@ async fn create_document_handler(
             "title": payload.title,
             "content": payload.content
         }
-    }))
-    .into()
+    })))
 }
 
 /// Custom permission check in handler
@@ -326,7 +342,7 @@ struct ErrorResponse {
 impl IntoResponse for ErrorResponse {
     fn into_response(self) -> Response {
         let status = StatusCode::from_u16(self.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        Json(self).into_response().with_status(status)
+        (status, Json(self)).into_response()
     }
 }
 
@@ -373,7 +389,7 @@ fn decode_jwt(token: &str) -> Result<Claims, Box<dyn std::error::Error>> {
 #[tokio::main]
 async fn main() {
     // Initialize tracing
-    tracing_subscriber::init();
+    tracing_subscriber::fmt::init();
 
     // Setup role system
     let role_system = setup_role_system()
@@ -393,7 +409,7 @@ async fn main() {
         // API routes with different protection levels
         .route("/api/protected", get(protected_handler))
         .route("/api/admin", get(admin_handler))
-        .route("/api/documents/:id", get(read_document_handler))
+        .route("/api/documents/{id}", get(read_document_handler))
         .route("/api/documents", post(create_document_handler))
         .route("/api/custom-check", get(custom_permission_handler))
         // Add middleware stack
