@@ -590,6 +590,25 @@ mod tests {
             .expect("Failed to setup test database")
     }
 
+    /// Pins what the README says: the synchronous `Storage` methods of `DatabaseStorage`
+    /// return an error (use the `*_async` methods). Needs no server: the pool is lazy.
+    #[tokio::test]
+    async fn sync_storage_methods_return_err_and_do_not_touch_the_database() {
+        let mut storage = DatabaseStorage {
+            pool: PgPool::connect_lazy("postgresql://nobody:none@127.0.0.1:1/none")
+                .expect("lazy pool"),
+            table_prefix: "rbac_".to_string(),
+        };
+        let role = Role::new("r");
+        assert!(Storage::store_role(&mut storage, role.clone()).is_err());
+        assert!(Storage::get_role(&storage, "r").is_err());
+        assert!(Storage::role_exists(&storage, "r").is_err());
+        assert!(Storage::delete_role(&mut storage, "r").is_err());
+        assert!(Storage::list_roles(&storage).is_err());
+        assert!(Storage::update_role(&mut storage, role).is_err());
+        assert_eq!(Storage::role_count(&storage), 0);
+    }
+
     #[tokio::test]
     async fn test_database_storage_role_operations() {
         let mut storage = setup_test_db().await;
