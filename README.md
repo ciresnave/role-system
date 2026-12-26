@@ -19,7 +19,7 @@ A flexible and powerful role-based access control (RBAC) library for Rust applic
 - Fine-grained Permissions with wildcards
 - Dynamic Role Management and elevation
 - Context-based Conditional Permissions
-- Thread-safe Concurrent Access
+- Shared state in concurrent maps; permission checks take `&self`
 
 🔒 **Security**
 
@@ -31,7 +31,7 @@ A flexible and powerful role-based access control (RBAC) library for Rust applic
 ⚡ **Performance**
 
 - Built-in Permission Caching
-- Efficient Lock-free Data Structures
+- Concurrent maps (`DashMap`) for shared state
 - Optimized Pattern Matching
 - [Detailed Performance Analysis](PERFORMANCE.md)
 
@@ -55,10 +55,10 @@ A flexible and powerful role-based access control (RBAC) library for Rust applic
 - **Dynamic Role Management**: Runtime role assignment, removal, and temporary elevation
 - **Conditional Permissions**: Context-based permission validation
 - **Multiple Subject Types**: Support for users, groups, services, and devices
-- **Thread-safe**: Built with concurrent access in mind using `DashMap`
+- **Concurrent state**: hierarchy, assignments, elevations and the cache live in `DashMap`s (sharded locks); `check_permission` takes `&self`
 - **Async Support**: Optional async/await support with Tokio
 - **Persistence**: Optional serialization support with Serde
-- **Audit Logging**: Optional audit trail with tracing
+- **Audit Logging**: Optional audit trail through the `log` crate
 - **Caching**: Built-in permission caching for performance
 - **Flexible Storage**: Pluggable storage backends (memory, file, custom)
 
@@ -68,7 +68,7 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-role-system = "0.1"
+role-system = "2.0"
 ```
 
 ### ⚡ 5-Minute Integration
@@ -218,11 +218,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - `async` (default): Enables async/await support with Tokio
 - `persistence`: Enables serialization support with Serde
-- `audit`: Enables audit logging with tracing
+- `audit` (default): Enables audit logging through the `log` crate
 
 ```toml
 [dependencies]
-role-system = { version = "0.1", features = ["persistence", "audit"] }
+role-system = { version = "2.0", features = ["persistence", "audit"] }
 ```
 
 ### Storage Backends
@@ -240,11 +240,15 @@ let role_system = RoleSystem::<MemoryStorage>::new();
 #### File Storage (with `persistence` feature)
 
 ```rust
+# #[cfg(feature = "persistence")]
+# fn demo() -> Result<(), Box<dyn std::error::Error>> {
 use role_system::{RoleSystem, storage::FileStorage, core::RoleSystemConfig};
 
 let storage = FileStorage::new("./roles.json")?;
 let config = RoleSystemConfig::default();
 let role_system = RoleSystem::with_storage(storage, config);
+# Ok(())
+# }
 ```
 
 #### Custom Storage
@@ -252,22 +256,41 @@ let role_system = RoleSystem::with_storage(storage, config);
 Implement the `Storage` trait to create your own storage backend:
 
 ```rust
-use role_system::storage::Storage;
+use role_system::{Role, error::Result, storage::Storage};
+use std::collections::HashMap;
 
+#[derive(Default)]
 struct DatabaseStorage {
-    // Your database connection
+    // Stand-in for your database connection
+    roles: HashMap<String, Role>,
 }
 
 impl Storage for DatabaseStorage {
     fn store_role(&mut self, role: Role) -> Result<()> {
-        // Store role in database
+        self.roles.insert(role.name().to_string(), role);
+        Ok(())
     }
-    
+
     fn get_role(&self, name: &str) -> Result<Option<Role>> {
-        // Retrieve role from database
+        Ok(self.roles.get(name).cloned())
     }
-    
-    // ... implement other methods
+
+    fn role_exists(&self, name: &str) -> Result<bool> {
+        Ok(self.roles.contains_key(name))
+    }
+
+    fn delete_role(&mut self, name: &str) -> Result<bool> {
+        Ok(self.roles.remove(name).is_some())
+    }
+
+    fn list_roles(&self) -> Result<Vec<String>> {
+        Ok(self.roles.keys().cloned().collect())
+    }
+
+    fn update_role(&mut self, role: Role) -> Result<()> {
+        self.roles.insert(role.name().to_string(), role);
+        Ok(())
+    }
 }
 ```
 
@@ -296,11 +319,19 @@ Permissions follow the format `action:resource_type`:
 Roles can inherit from other roles, creating a hierarchy:
 
 ```rust
+# use role_system::{Role, RoleSystem};
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let mut role_system = RoleSystem::new();
+# for name in ["reader", "writer", "admin"] {
+#     role_system.register_role(Role::new(name))?;
+# }
 // admin inherits all permissions from writer
 role_system.add_role_inheritance("admin", "writer")?;
 
 // writer inherits all permissions from reader
 role_system.add_role_inheritance("writer", "reader")?;
+# Ok(())
+# }
 ```
 
 ### Subject Types
@@ -318,14 +349,22 @@ The system supports different types of subjects:
 Users can be temporarily granted additional roles:
 
 ```rust
+# use role_system::{Role, RoleSystem, Subject};
+# use std::time::Duration;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+# let mut role_system = RoleSystem::new();
+# role_system.register_role(Role::new("admin"))?;
+# let user = Subject::new("user1");
 // Elevate user to admin role for 1 hour
 role_system.elevate_role(&user, "admin", Some(Duration::from_secs(3600)))?;
+# Ok(())
+# }
 ```
 
 ## Performance
 
 - **Caching**: Built-in permission caching to avoid repeated calculations
-- **Thread-safe**: Uses `DashMap` for concurrent access without locks
+- **Concurrent maps**: `DashMap` (sharded locks) holds shared state, so checks run from several threads through `&self`
 - **Efficient hierarchy**: Smart hierarchy traversal with cycle detection
 - **Lazy evaluation**: Permissions are only calculated when needed
 

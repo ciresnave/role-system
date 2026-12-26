@@ -137,3 +137,8 @@ pub use crate::{
 
 #[cfg(feature = "async")]
 pub use crate::async_support::AsyncRoleSystem;
+
+/// The README's code blocks compile and run as doctests, so they cannot drift from the API.
+#[doc = include_str!("../README.md")]
+#[cfg(doctest)]
+pub struct ReadmeDoctests;
