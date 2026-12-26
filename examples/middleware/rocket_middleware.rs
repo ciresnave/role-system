@@ -60,13 +60,13 @@ impl<'r> FromRequest<'r> for AuthenticatedUser {
         // Extract authorization header
         let auth_header = match request.headers().get_one("authorization") {
             Some(header) => header,
-            None => return Outcome::Failure((Status::Unauthorized, AuthError::MissingToken)),
+            None => return Outcome::Error((Status::Unauthorized, AuthError::MissingToken)),
         };
 
         // Decode JWT
         let claims = match decode_jwt(auth_header) {
             Ok(claims) => claims,
-            Err(_) => return Outcome::Failure((Status::Unauthorized, AuthError::InvalidToken)),
+            Err(_) => return Outcome::Error((Status::Unauthorized, AuthError::InvalidToken)),
         };
 
         Outcome::Success(AuthenticatedUser {
@@ -105,15 +105,15 @@ impl RequirePermissionBuilder {
         // First get authenticated user
         let user = match AuthenticatedUser::from_request(request).await {
             Outcome::Success(user) => user,
-            Outcome::Failure(f) => return Outcome::Failure(f),
+            Outcome::Error(f) => return Outcome::Error(f),
             Outcome::Forward(f) => return Outcome::Forward(f),
         };
 
         // Get role system from state
         let role_system = match request.guard::<&State<AppRoleSystem>>().await {
             Outcome::Success(rs) => rs,
-            Outcome::Failure(_) => {
-                return Outcome::Failure((Status::InternalServerError, AuthError::SystemError));
+            Outcome::Error(_) => {
+                return Outcome::Error((Status::InternalServerError, AuthError::SystemError));
             }
             Outcome::Forward(f) => return Outcome::Forward(f),
         };
@@ -125,12 +125,12 @@ impl RequirePermissionBuilder {
         let has_permission = match role_system.check_permission(&subject, &self.action, &resource) {
             Ok(result) => result,
             Err(_) => {
-                return Outcome::Failure((Status::InternalServerError, AuthError::SystemError));
+                return Outcome::Error((Status::InternalServerError, AuthError::SystemError));
             }
         };
 
         if !has_permission {
-            return Outcome::Failure((Status::Forbidden, AuthError::InsufficientPermissions));
+            return Outcome::Error((Status::Forbidden, AuthError::InsufficientPermissions));
         }
 
         Outcome::Success(RequirePermission {
@@ -154,7 +154,7 @@ impl<'r> FromRequest<'r> for AdminUser {
             .await
         {
             Outcome::Success(req_perm) => Outcome::Success(AdminUser(req_perm.user)),
-            Outcome::Failure(f) => Outcome::Failure(f),
+            Outcome::Error(f) => Outcome::Error(f),
             Outcome::Forward(f) => Outcome::Forward(f),
         }
     }
@@ -172,7 +172,7 @@ impl<'r> FromRequest<'r> for DocumentReader {
             .await
         {
             Outcome::Success(req_perm) => Outcome::Success(DocumentReader(req_perm.user)),
-            Outcome::Failure(f) => Outcome::Failure(f),
+            Outcome::Error(f) => Outcome::Error(f),
             Outcome::Forward(f) => Outcome::Forward(f),
         }
     }
@@ -190,7 +190,7 @@ impl<'r> FromRequest<'r> for DocumentWriter {
             .await
         {
             Outcome::Success(req_perm) => Outcome::Success(DocumentWriter(req_perm.user)),
-            Outcome::Failure(f) => Outcome::Failure(f),
+            Outcome::Error(f) => Outcome::Error(f),
             Outcome::Forward(f) => Outcome::Forward(f),
         }
     }
