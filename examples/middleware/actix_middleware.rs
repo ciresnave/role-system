@@ -129,9 +129,9 @@ impl<S, B> Transform<S, ServiceRequest> for RoleAuth
 where
     S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = actix_web::Error> + 'static,
     S::Future: 'static,
-    B: 'static,
+    B: actix_web::body::MessageBody + 'static,
 {
-    type Response = ServiceResponse<B>;
+    type Response = ServiceResponse<actix_web::body::BoxBody>;
     type Error = actix_web::Error;
     type Transform = RoleAuthMiddleware<S>;
     type InitError = ();
@@ -154,9 +154,9 @@ impl<S, B> Service<ServiceRequest> for RoleAuthMiddleware<S>
 where
     S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = actix_web::Error> + 'static,
     S::Future: 'static,
-    B: 'static,
+    B: actix_web::body::MessageBody + 'static,
 {
-    type Response = ServiceResponse<B>;
+    type Response = ServiceResponse<actix_web::body::BoxBody>;
     type Error = actix_web::Error;
     type Future = LocalBoxFuture<'static, Result<Self::Response, Self::Error>>;
 
@@ -252,7 +252,7 @@ where
             req.extensions_mut().insert(claims);
 
             // Continue to the actual handler
-            srv.call(req).await
+            srv.call(req).await.map(|res| res.map_into_boxed_body())
         })
     }
 }
@@ -298,7 +298,8 @@ async fn public_endpoint() -> HttpResponse {
 
 async fn protected_endpoint(req: actix_web::HttpRequest) -> HttpResponse {
     // Get user info from middleware
-    let claims = req.extensions().get::<Claims>().unwrap();
+    let extensions = req.extensions();
+    let claims = extensions.get::<Claims>().unwrap();
 
     HttpResponse::Ok().json(serde_json::json!({
         "message": "Access granted",
@@ -308,7 +309,8 @@ async fn protected_endpoint(req: actix_web::HttpRequest) -> HttpResponse {
 }
 
 async fn admin_endpoint(req: actix_web::HttpRequest) -> HttpResponse {
-    let claims = req.extensions().get::<Claims>().unwrap();
+    let extensions = req.extensions();
+    let claims = extensions.get::<Claims>().unwrap();
 
     HttpResponse::Ok().json(serde_json::json!({
         "message": "Admin access granted",
@@ -318,7 +320,8 @@ async fn admin_endpoint(req: actix_web::HttpRequest) -> HttpResponse {
 }
 
 async fn document_endpoint(req: actix_web::HttpRequest, path: web::Path<String>) -> HttpResponse {
-    let claims = req.extensions().get::<Claims>().unwrap();
+    let extensions = req.extensions();
+    let claims = extensions.get::<Claims>().unwrap();
     let doc_id = path.into_inner();
 
     HttpResponse::Ok().json(serde_json::json!({

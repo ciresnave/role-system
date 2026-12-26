@@ -105,3 +105,26 @@ jobs:
           toolchain: nightly
       - name: Run benchmarks
         run: cargo +nightly bench
+
+  examples:
+    # examples/middleware is not a workspace member, so no other job builds it and it
+    # rotted (ROADMAP row 3). One entry per binary. `ported: false` keeps an unported
+    # example visible without blocking the merge; flip it to true in the same commit
+    # that makes the binary compile, then require this job in branch protection.
+    name: Example ${{ matrix.bin }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ !matrix.ported }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { bin: axum_middleware, feature: axum, ported: true }
+          - { bin: warp_middleware, feature: warp, ported: true }
+          - { bin: rocket_middleware, feature: rocket, ported: true }
+          - { bin: actix_middleware, feature: actix, ported: true }
+    steps:
+      - uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - run: cargo check --manifest-path examples/middleware/Cargo.toml --bin ${{ matrix.bin }} --features ${{ matrix.feature }}
