@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `DatabaseBackedRoleSystem` (features `database` and `async`): a role system whose roles are written through to a `DatabaseStorage`, loaded with `from_database`. `DatabaseStorage` cannot back a `RoleSystem` directly, because its synchronous `Storage` methods return an error.
+
+### Fixed
+
+- Changing the role hierarchy or ending an elevation now clears the permission cache. In versions up to 2.0.2, a removed role inheritance (and from 1.0.0 an ended elevation) could keep allowing a permission for up to the cache TTL (300 s by default).
+
 ### Fixed (documentation)
 
 Each entry names a published documentation claim that was wrong.
