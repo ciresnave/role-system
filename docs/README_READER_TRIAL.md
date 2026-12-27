@@ -43,3 +43,17 @@ Same reader setup (Sonnet, README only, nothing run) on the README at the head o
 Real (answered in the README on this branch): assignments after restart and no export/import; how `DatabaseStorage` is built and that its sync `Storage` methods error (this also corrected a wrong README claim that it was a usable `RoleSystem` backend); custom-storage name collision, `Send + Sync`, how to plug it in; builder defaults; `init_audit_logger` feature gating, double-init panic and `enable_audit` vs the `audit` feature; elevation parameter type and difference from `assign_role`; condition closure type and conditional roles with `FileStorage`; Group wording contradiction; which constructors to use with user input; empty resource id; `jiff` in the public API; `telemetry` and the redundant `audit` in the features example; relative links and the "5-10 lines" claim; the full `Error` list; `Send + Sync` of `RoleSystem`; "Context validation" wording.
 Dup: relative links (counted once). Not a gap (README already says so): cache age after a change, no early elevation revoke.
 Guess-open: inheritance redundancy and depth counting, why `super_admin` says both APIs, why no `rust-version`, per-resource ownership at scale, cache eviction.
+
+## Round 3
+
+README at `cbda39d`, same reader setup but the prompt asked it to be exhaustive, so **this count is not comparable with rounds 1 and 2** (50 raw gaps reported). Verified by the lane against the README text (one reader, one checker): **33 real, 4 dup, 5 not a gap, 8 guess-open (50)**.
+
+Raw numbers by verdict:
+- Real: 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 17, 19, 20, 22, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 37, 38, 41, 42, 47, 48.
+- Dup: 9 (of 4), 18 (of 10), 23 (of 8), 39 (of 26).
+- Not a gap (README already says so): 16, 43, 44, 45, 50.
+- Guess-open: 1, 21, 34, 35, 36, 40, 46, 49.
+
+First batch of fixes is in `1be039c`. Still open (batch next, each re-gated): remove/update semantics under the cache, `Resource` wildcard matching, limits, `FileStorage` crash safety, telemetry content, builder precedence, runtime compatibility.
+
+Next: round 4 with the rounds 1-2 prompt, so counts are like for like. Stop when verified is 0, or two equal counts have a stated reason.
