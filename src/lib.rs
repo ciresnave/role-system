@@ -72,7 +72,7 @@
 //! - Role registration and updates
 //! - Role hierarchy changes
 //! - Role assignments and removals
-//! - Permission checks (at debug level)
+//! - Permission checks (granted at info level, denied at warn level)
 //! - Security-relevant errors
 //!
 
@@ -137,3 +137,8 @@ pub use crate::{
 
 #[cfg(feature = "async")]
 pub use crate::async_support::AsyncRoleSystem;
+
+/// The README's code blocks compile and run as doctests, so they cannot drift from the API.
+#[doc = include_str!("../README.md")]
+#[cfg(doctest)]
+pub struct ReadmeDoctests;

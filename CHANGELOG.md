@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed (documentation)
+
+Each entry names a published documentation claim that was wrong.
+
+- The earlier wording ("Efficient Lock-free Data Structures", "Uses `DashMap` for concurrent access without locks") was incorrect; it now says shared state lives in `DashMap`s (sharded locks) and checks take `&self`.
+- The earlier wording ("audit logging with tracing") was incorrect; it now says the audit trail is written through the `log` crate.
+- The earlier wording (`role-system = { version = "0.1", ... }`) was incorrect; it now shows the current major version.
+- The earlier wording (the File Storage and Custom Storage examples) was incorrect, because neither compiled; both now compile and are tested as doctests.
+- The earlier wording (links to `LICENSE-APACHE` and `LICENSE-MIT`) was incorrect, because the files were not in the repository or the crate; they are now.
+- The earlier wording ("Permission checks (at debug level)" in the crate documentation) was incorrect; checks log at `info` when granted and `warn` when denied.
+- The earlier rustdoc for `enable_audit` ("Whether to enable audit logging") was incorrect; it now says the setting is accepted and stored but not read.
+
 ## [2.0.1] - 2026-12-17
 
 - CI: the `deny` job runs cargo-deny from the checksummed release binary of CodeRipper's composite action (no Docker Hub pull).
