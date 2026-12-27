@@ -211,7 +211,7 @@ The default set is `async` + `audit`. Features you list add to the defaults; to 
 - `audit` (default): audit logging through the `log` crate
 - `persistence`: serialization with Serde, and `FileStorage`
 - `database`: `DatabaseStorage` (PostgreSQL through `sqlx`); implies `async`. It exposes its own async methods; see Storage Backends
-- `telemetry`: OpenTelemetry integration (the `role_system::telemetry` module)
+- `telemetry`: pulls in the `opentelemetry` crates. The `role_system::telemetry` module (`TelemetryProvider`: counters for checks, grants, denials, role operations, cache hits and timings, read with `get_metrics()`) is compiled with or without this feature, nothing in the crate calls it, and no code uses the OpenTelemetry crates yet: you call its `record_*` methods yourself
 - `all`: all of the above
 
 ```toml
@@ -262,7 +262,7 @@ let role_system = RoleSystem::<MemoryStorage>::new();
 
 #### File Storage (with `persistence` feature)
 
-`FileStorage` keeps all roles in one JSON file (a map of role name to role) and rewrites the whole file, truncating it first, after every change. The write is not atomic, and it is meant for one process: two processes sharing a file will overwrite each other. A permission that carries a condition cannot be saved: `register_role` for such a role returns an error, and the role stays in the backend's in-memory copy while the file is not updated. Roles with conditions therefore cannot be persisted with this backend; register them at startup. `RoleSystemConfig` fields: `max_hierarchy_depth` (10), `enable_caching` (true), `cache_ttl_seconds` (300), `enable_audit` (true).
+`FileStorage` keeps all roles in one JSON file (a map of role name to role) and rewrites the whole file, truncating it first, after every change. The write is not atomic and is not synced to disk: a crash or power loss part-way through leaves a truncated file, and the next `FileStorage::new` on it returns an `Err` (it does not repair or skip the file), so keep a backup copy if the roles matter. It is meant for one process: two processes sharing a file will overwrite each other. A permission that carries a condition cannot be saved: `register_role` for such a role returns an error, and the role stays in the backend's in-memory copy while the file is not updated. Roles with conditions therefore cannot be persisted with this backend; register them at startup. `RoleSystemConfig` fields: `max_hierarchy_depth` (10), `enable_caching` (true), `cache_ttl_seconds` (300), `enable_audit` (true).
 
 ```rust
 # #[cfg(feature = "persistence")]
@@ -347,7 +347,7 @@ assert!(rs.get_role("reader")?.is_some()); // the definition is still there
 
 ### Permissions and matching
 
-A permission is `action:resource_type`, or `action:resource_type:instance`. `Permission::parse("read:documents:doc7")` builds one from a string (`Err` if the format is wrong), `Permission::try_new` builds one from parts, and `Permission::new` and `Permission::with_instance` panic on invalid parts: use `parse` or `try_new` for input you do not control, and `Resource::new_checked` in place of `Resource::new`. A field may be `*` as a whole (`*:documents`, `admin:*`); partial patterns such as `doc*` are not wildcards. `Permission::super_admin()` is `*:*` with no condition: it works in the sync and async APIs, so hand it out as you would root. Fields must be non-empty, at most 255 characters, and free of control characters, `'` `"` `;` `{` `}` `[` `]` `\` `<` `>` and `..`; otherwise `Error::ValidationError { field, reason, invalid_value }`. `Resource::new` panics, and `Resource::new_checked` returns `Error::ValidationError`, when the id or type contains `..` or a NUL character. Role and subject names are not validated by the library.
+A permission is `action:resource_type`, or `action:resource_type:instance`. `Permission::parse("read:documents:doc7")` builds one from a string (`Err` if the format is wrong), `Permission::try_new` builds one from parts, and `Permission::new` and `Permission::with_instance` panic on invalid parts: use `parse` or `try_new` for input you do not control, and `Resource::new_checked` in place of `Resource::new`. A field may be `*` as a whole (`*:documents`, `admin:*`); partial patterns such as `doc*` are not wildcards. `Resource::matches_pattern` (which does understand `documents/*` and one `*` in a path) is a separate helper: `check_permission` never calls it, so those patterns do not affect what is granted. `Permission::super_admin()` is `*:*` with no condition: it works in the sync and async APIs, so hand it out as you would root. Fields must be non-empty, at most 255 characters, and free of control characters, `'` `"` `;` `{` `}` `[` `]` `\` `<` `>` and `..`; otherwise `Error::ValidationError { field, reason, invalid_value }`. `Resource::new` panics, and `Resource::new_checked` returns `Error::ValidationError`, when the id or type contains `..` or a NUL character. Role and subject names are not validated by the library.
 
 A resource id is used in matching. A permission without an instance covers every instance of its type; one with an instance (`Permission::with_instance`) covers only that id (`*` covers all). An empty resource id is allowed and means "no specific instance": it matches only permissions without an instance (or with the `*` instance).
 
@@ -384,7 +384,7 @@ A condition is a closure `Fn(&HashMap<String, String>) -> bool + Send + Sync + '
 
 ### Threads and mutability
 
-`register_role`, `update_role`, `assign_role`, `remove_role`, `add_role_inheritance`, `remove_role_inheritance` and `elevate_role` take `&mut self`; `check_permission`, `check_permission_with_context`, `get_subject_roles` and `get_role` take `&self`. `RoleSystem<MemoryStorage>` is `Send + Sync`, so the same `Arc<RwLock<..>>` wrapper below works across threads (the `DashMap`s let `&self` checks run concurrently; writes still need `&mut`). To share one `RoleSystem` between threads, put it in `Arc<RwLock<..>>`. `AsyncRoleSystem` is that wrapper: it owns an `Arc<tokio::sync::RwLock<RoleSystem<S>>>`, all its methods take `&self`, and you share it by wrapping it in an `Arc`. `AsyncRoleSystemBuilder` offers `config`, `max_hierarchy_depth`, `enable_caching`, `cache_ttl_seconds`, `enable_audit`, `build` and `build_with_storage`.
+`register_role`, `update_role`, `assign_role`, `remove_role`, `add_role_inheritance`, `remove_role_inheritance` and `elevate_role` take `&mut self`; `check_permission`, `check_permission_with_context`, `get_subject_roles` and `get_role` take `&self`. `RoleSystem<MemoryStorage>` is `Send + Sync`, so the same `Arc<RwLock<..>>` wrapper below works across threads (the `DashMap`s let `&self` checks run concurrently; writes still need `&mut`). To share one `RoleSystem` between threads, put it in `Arc<RwLock<..>>`. `AsyncRoleSystem` is that wrapper: it owns an `Arc<tokio::sync::RwLock<RoleSystem<S>>>`, all its methods take `&self`, and you share it by wrapping it in an `Arc`. `AsyncRoleSystemBuilder` offers `config`, `max_hierarchy_depth`, `enable_caching`, `cache_ttl_seconds`, `enable_audit`, `build` and `build_with_storage`. Calls apply in order and the last one wins: `config(..)` replaces every field, so call it first and the single-field setters after it. `build` uses the storage given to `with_storage`, else `S::default()`; `build_with_storage(s)` uses `s` and discards any earlier `with_storage`. `AsyncRoleSystem` locks with `tokio::sync::RwLock` and is tested only under Tokio (1.55 or newer); other executors are not tested.
 
 ```rust
 fn assert_send_sync<T: Send + Sync>() {}
@@ -393,7 +393,7 @@ assert_send_sync::<role_system::RoleSystem>();
 
 ### Caching
 
-Each answer is cached per subject, action, resource (type and id) and context, and expires after `cache_ttl_seconds` (default 300). The cache has no size limit. A subject's entries are cleared when you assign, remove or elevate a role for it, and all entries are cleared by `update_role`. After a hierarchy change a cached answer can be up to `cache_ttl_seconds` old; set it low or turn `enable_caching` off if you need changes to show at once.
+Each answer is cached per subject, action, resource (type and id) and context, and expires after `cache_ttl_seconds` (default 300). The cache has no size limit. A subject's entries are cleared when you assign, remove or elevate a role for it, and all entries are cleared by `update_role`. `update_role`, `add_role_inheritance` and `remove_role_inheritance` clear the whole cache, so a changed role or hierarchy shows in the next check. Ended elevations are dropped at the next check. The one case where an answer can be up to `cache_ttl_seconds` old is a condition closure that reads state from outside the context map you pass; turn `enable_caching` off for that. `RoleSystem` has no method that removes a role definition, so there is no removal to invalidate; `remove_role` changes one subject, and that subject's entries are cleared.
 
 ### Audit logging
 
@@ -480,6 +480,10 @@ role_system.elevate_role(&user, "admin", Some(Duration::from_secs(3600)))?;
 # Ok(())
 # }
 ```
+
+## Limits
+
+`max_hierarchy_depth` (default 10) bounds inheritance chains (`Error::MaxDepthExceeded`). Permission fields are at most 255 characters. Nothing else is bounded: the number of roles, subjects, assignments and cache entries is limited only by memory, and expired cache entries are replaced when the same question is asked again, not swept. No benchmark numbers are published here; measure with your own roles.
 
 ## Performance
 
